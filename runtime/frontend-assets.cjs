@@ -13,6 +13,8 @@ const TRUSTED = {
     '438a769e3a73c362221abc0462c2c9d49c644eaacf00eafe1a8a5d8eca371214',
     // 840 measures route density in the DOM and adds a separate native right slot.
     '598f87852f075af623e57b4acdc7d50dfe405a059d21efffd760a8977d4520be',
+    // 854/856 receives speed metadata and uses ResizeObserver reprobe() for density.
+    '20443c62285e1e83c09aed760940fbccf2313ecdb5bec776813cdf2b4fbf0bb1',
   ],
   select: [
     '56dcded26668cd0f3c848dd939c4eb4fac036435781fa340b42037976c27ff57',
@@ -20,6 +22,8 @@ const TRUSTED = {
     '6f05ab0aa4590f951dbbaed6568b17d9bd0b97c12357da2ecfa201abe792473d',
     // 840 closes hidden anchors, uses captured pointer events and refines group headings.
     '8abef7bf34f095c2388dde363ae5b291385e7d5827ba2da3a3825fa7fe974ffb',
+    // 856 adds an animated hover-highlight tracker inside the listbox.
+    'fd91b78231eccd0d13cc70d07e92ba1ca7c97c6a6e5dd97994774671aedef1bc',
   ],
   request: [
     '66d0ec3ae961168f24ef7d347baeb33c80007301593b096cbb099b23d72e4383',
@@ -27,12 +31,22 @@ const TRUSTED = {
     '773bb323b6c1ffffd243a437544c6bc0996156c779fdc6b8795c88c9db23b186',
     // 824 additionally preserves the server's structured refusal on errors.
     '155fea55e37144c5f1afeca2ac66143346647a48df84dc93c69c7daed80db095',
+    // 854/856 forwards folder/linked project metadata alongside settings writes.
+    'eacbf011ed20f7c14ba94c0bf45ff7ab5072ca85cc2397f68fbd23db958f25dc',
   ],
   context: 'be1f7604ab036f01d4cf8c51e96901b28e7fa3764911ec8b87525fe0a5e2cfe4',
   provider: 'cf19e05db6c47c2a1d4b2f889a5294f24262cfc80df1c97311bf0046e54ae5a5',
-  effort: '7c278610ed316db60d4b7f8138b814c020e481f0c591beb3a5fc507621b59036',
+  effort: [
+    '7c278610ed316db60d4b7f8138b814c020e481f0c591beb3a5fc507621b59036',
+    // 854/856 renders optional native speed status rows in the Effort menu footer.
+    '1d09ffde2d65def2c7242e28018d558bbe00972297deccd808364af3dac59945',
+  ],
   catalogEquality: 'f75e1a9fdfcf11edd50a23f44f40d62c93efd53db6a72d8123f81109480c7d6e',
-  deduplicatedCatalog: 'b277c157ff5c76544ac518a5761a54c826789f754d4e8552e2827d77d7fd873d',
+  deduplicatedCatalog: [
+    'b277c157ff5c76544ac518a5761a54c826789f754d4e8552e2827d77d7fd873d',
+    // 854/856 natively preserves serviceTiersByModel and serviceTier in catalogs.
+    '1ec9a1fff1a5489959cf2ec042ec5eda632c6d846b280208d66e686117a704e3',
+  ],
 };
 const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:'];
 function fail(code, message, details) { throw new compat.CompatibilityError(code, message, details); }
@@ -146,7 +160,8 @@ function detectFrontendAssets(assets) {
   const catalog = legacyCatalog[0] || deduplicatedCatalog[0];
   if (deduplicatedCatalog.length) {
     const fingerprint = compat.structuralFingerprint(catalog[0]);
-    if (fingerprint !== TRUSTED.deduplicatedCatalog) fail('split-unverified-structure', 'Deduplicated catalog reducer changed; manual adaptation is required', { ownerPath: catalogPath, fingerprint });
+    const accepted = Array.isArray(TRUSTED.deduplicatedCatalog) ? TRUSTED.deduplicatedCatalog : [TRUSTED.deduplicatedCatalog];
+    if (!accepted.includes(fingerprint)) fail('split-unverified-structure', 'Deduplicated catalog reducer changed; manual adaptation is required', { ownerPath: catalogPath, fingerprint });
     evidence.push({ family: 'deduplicatedCatalog', ownerPath: catalogPath, fingerprint });
     trusted(owner, catalog.groups.equal, 'catalogEquality', catalogPath, evidence);
   }
@@ -158,7 +173,7 @@ function detectFrontendAssets(assets) {
   const symbols = { REACT: ui.react, JSX: ui.jsx, STORE: linked(catalog.groups.store), CONTEXT: linked(context.groups.hook), REQUEST: linked(request.groups.request), SELECT: linked(select.groups.select) };
   const contextProvider = linked(provider.groups.provider);
 
-  const route = only(input, regex(String.raw`function (?<route>@ID)\(\{agent:(?<agent>@ID),agentLabel:@ID,model:(?<model>@ID),modelTitle:@ID,routeLeg:@ID,routeWord:@ID,routeProvider:@ID=!1,(?:subscription:@ID=!1,)?(?:credit:@ID=null,)?workspace:(?<workspace>@ID),checkout:@ID,efforts:@ID,effort:@ID,onEffort:(?<onEffort>@ID),stripAnchorRef:@ID,open:@ID,onOpen:@ID,disabled:(?<disabled>@ID),tail:(?<tail>@ID),(?:right:(?<right>@ID),rightKey:@ID,)?t:@ID\}\)`), 'Split compact route');
+  const route = only(input, regex(String.raw`function (?<route>@ID)\(\{agent:(?<agent>@ID),agentLabel:@ID,model:(?<model>@ID),modelTitle:@ID,routeLeg:@ID,routeWord:@ID,routeProvider:@ID=!1,(?:subscription:@ID=!1,)?(?:credit:@ID=null,)?workspace:(?<workspace>@ID),checkout:@ID,efforts:@ID,effort:@ID,onEffort:(?<onEffort>@ID),stripAnchorRef:@ID,open:@ID,onOpen:@ID,disabled:(?<disabled>@ID),tail:(?<tail>@ID),(?:right:(?<right>@ID),rightKey:@ID,)?(?:speed:@ID,)?t:@ID\}\)`), 'Split compact route');
   const routeBody = trusted(input, route.groups.route, 'route', inputPath, evidence);
   const measuredRoute = route.groups.right !== undefined;
   const compact = only(routeBody, regex(String.raw`children:\[@ID,@ID\]\}\)\),${escape(route.groups.tail)},${escape(measuredRoute ? route.groups.right : route.groups.workspace)}&&`), 'Split compact insertion');
@@ -166,14 +181,25 @@ function detectFrontendAssets(assets) {
   // Keep Claude's second row outside the 840 measured route. Wrapping its flex
   // children would change the native max-content density measurement.
   const claudeRow = measuredRoute ? only(routeBody, regex(String.raw`\}\)\]\}\),(?<available>@ID)&&${escape(route.groups.onEffort)}&&${escape(ui.jsx)}\.jsx\(@ID,\{open:`), 'Measured route second-row insertion') : null;
-  const routeMeasure = measuredRoute ? only(routeBody, regex(String.raw`${escape(ui.react)}\.useLayoutEffect\(\(\)=>\{const (?<node>@ID)=(?<ref>@ID)\.current;\k<node>&&(?<measure>@ID)\(\k<node>\)\},\[`), 'Native measured route refresh') : null;
-  const measureProp = routeMeasure ? `,measureRoute:()=>{const mirasimRouteNode=${routeMeasure.groups.ref}.current;if(mirasimRouteNode)${routeMeasure.groups.measure}(mirasimRouteNode)}` : '';
+  let routeMeasure = null, routeObserver = null, measureProp = '';
+  if (measuredRoute) {
+    const legacyMeasure = [...routeBody.matchAll(regex(String.raw`${escape(ui.react)}\.useLayoutEffect\(\(\)=>\{const (?<node>@ID)=(?<ref>@ID)\.current;\k<node>&&(?<measure>@ID)\(\k<node>\)\},\[`))];
+    const observerMeasure = [...routeBody.matchAll(regex(String.raw`const (?<controller>@ID)=${escape(ui.react)}\.useRef\(null\);${escape(ui.react)}\.useLayoutEffect\(\(\)=>\{const (?<node>@ID)=(?<ref>@ID)\.current;if\(!\k<node>\)return;const (?<instance>@ID)=@ID\(\k<node>\);return \k<controller>\.current=\k<instance>,\(\)=>\{\k<controller>\.current=null,\k<instance>\.stop\(\)\}\},\[\]\);[\s\S]{1,120}?${escape(ui.react)}\.useLayoutEffect\(\(\)=>\{\k<controller>\.current\?\.reprobe\(\)\},\[`))];
+    if (legacyMeasure.length + observerMeasure.length !== 1) fail('split-structure-mismatch', `Native measured route refresh: expected one match, found ${legacyMeasure.length + observerMeasure.length}`);
+    if (legacyMeasure.length) {
+      routeMeasure = legacyMeasure[0];
+      measureProp = `,measureRoute:()=>{const mirasimRouteNode=${routeMeasure.groups.ref}.current;if(mirasimRouteNode)${routeMeasure.groups.measure}(mirasimRouteNode)}`;
+    } else {
+      routeObserver = observerMeasure[0];
+      measureProp = `,measureRoute:()=>{${routeObserver.groups.controller}.current?.reprobe()}`;
+    }
+  }
   const invocation = only(input, regex(String.raw`(?<sheet>@ID)&&${escape(ui.jsx)}\.jsx\(${escape(route.groups.route)},\{agent:(?<agent>@ID),agentLabel:[\s\S]{1,1800}?efforts:(?<efforts>@ID),effort:(?<effort>@ID),onEffort:(?<onEffort>@ID),[\s\S]{1,1800}?disabled:!(?<agents>@ID)\.length,`), 'Split compact invocation');
   const parent = invocation.groups;
   const layout = only(input, regex(measuredRoute
     ? String.raw`${escape(parent.sheet)}=(?<hook>@ID)\(\)==="sheet"`
     : String.raw`(?<layout>@ID)=(?<hook>@ID)\(\),${escape(parent.sheet)}=\k<layout>==="sheet"`), 'Split layout guard');
-  const desktop = only(input, regex(String.raw`${escape(ui.jsx)}\.jsx\((?<effortControl>@ID),\{current:${escape(parent.effort)},options:${escape(parent.efforts)},onSelect:${escape(parent.onEffort)},label:(?<translate>@ID)\("hub.selectEffort"\),(?:t:\k<translate>|t)\}\)`), 'Split desktop effort');
+  const desktop = only(input, regex(String.raw`${escape(ui.jsx)}\.jsx\((?<effortControl>@ID),\{current:${escape(parent.effort)},options:${escape(parent.efforts)},onSelect:${escape(parent.onEffort)},label:(?<translate>@ID)\("hub.selectEffort"\),(?:t:\k<translate>|t)(?:,speed:@ID)?\}\)`), 'Split desktop effort');
   const effortBody = trusted(input, desktop.groups.effortControl, 'effort', inputPath, evidence);
   if (!effortBody.includes(`${layout.groups.hook}()==="sheet"`)) fail('split-structure-mismatch', 'Desktop and compact layouts do not share their guard');
   const composer = only(input, regex(String.raw`${escape(ui.react)}\.memo\(function\(\{t(?::${escape(desktop.groups.translate)})?,active:@ID,draftKey:@ID,placeholder:@ID,busy:@ID,backgroundBusy:@ID,stopping:@ID,sending:@ID,agents:${escape(parent.agents)},agent:${escape(parent.agent)},onAgent:@ID,onRefreshModels:@ID,models:@ID,model:@ID,onModel:@ID,efforts:${escape(parent.efforts)},effort:${escape(parent.effort)},onEffort:${escape(parent.onEffort)},`), 'Split input composer');
@@ -183,9 +209,18 @@ function detectFrontendAssets(assets) {
   const end = balancedEnd(input, argsEnd, '{', '}');
   if (![invocation.index, desktop.index].every(at => at > argsEnd && at < end)) fail('split-structure-mismatch', 'Both layouts must belong to the same input composer');
   if (/serviceTier|service_tier|speedTier|fastMode|ultracodeEnabled|data-mirasim-/.test(routeBody + input.slice(argsEnd, end))) fail('native-speed-control', 'The split input composer already handles speed controls');
+  const hasNativeServiceTier = catalog[0].includes(`serviceTier:${catalog.groups.frame}.serviceTier`);
+  if ((catalog[0].includes('serviceTier:') && !hasNativeServiceTier) || catalog[0].includes('serviceTiers:') || catalog[0].includes('fastMode:') || catalog[0].includes('ultracodeEnabled:')) {
+    fail('native-speed-control', 'The catalog reducer already handles custom control fields');
+  }
+  const catalogFields = hasNativeServiceTier
+    ? `fastMode:${catalog.groups.frame}.fastMode,ultracodeEnabled:${catalog.groups.frame}.ultracodeEnabled,serviceTiers:${catalog.groups.frame}.serviceTiers,`
+    : `fastMode:${catalog.groups.frame}.fastMode,ultracodeEnabled:${catalog.groups.frame}.ultracodeEnabled,serviceTier:${catalog.groups.frame}.serviceTier,serviceTiers:${catalog.groups.frame}.serviceTiers,`;
   const metadata = {
     inputPath, catalogPath, symbols, routeFunction: route.groups.route, routeMode: measuredRoute ? 'measured' : 'budgeted',
-    routeMeasureFunction: routeMeasure?.groups.measure || null, routeRef: routeMeasure?.groups.ref || null,
+    routeMeasureFunction: routeMeasure?.groups.measure || (routeObserver ? 'reprobe' : null),
+    routeRef: (routeMeasure || routeObserver)?.groups.ref || null,
+    routeController: routeObserver?.groups.controller || null,
     catalogMode: deduplicatedCatalog.length ? 'deduplicated' : 'legacy',
     catalogEqualityFunction: catalog.groups.equal || null,
     catalogFrame: catalog.groups.frame, catalogStore: catalog.groups.store,
@@ -198,7 +233,7 @@ function detectFrontendAssets(assets) {
     desktopAnchor: desktop[0],
     desktopReplacement: `${desktop[0]},/* mirasim-speed-picker:desktop */!${parent.sheet}&&${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${parent.agent},disabled:!${parent.agents}.length})`,
     catalogAnchor: catalog[0],
-    catalogReplacement: catalog[0].replace(`models:${catalog.groups.frame}.models,`, `/* mirasim-speed-picker:catalog */fastMode:${catalog.groups.frame}.fastMode,ultracodeEnabled:${catalog.groups.frame}.ultracodeEnabled,serviceTier:${catalog.groups.frame}.serviceTier,serviceTiers:${catalog.groups.frame}.serviceTiers,models:${catalog.groups.frame}.models,`),
+    catalogReplacement: catalog[0].replace(`models:${catalog.groups.frame}.models,`, `/* mirasim-speed-picker:catalog */${catalogFields}models:${catalog.groups.frame}.models,`),
     budgetAnchor: budget?.[0] || null,
     budgetReplacement: budget ? budget[0].replace(`budget:${route.groups.tail}?${budget.groups.base}-${budget.groups.cost}:${budget.groups.base}`, `budget:Math.max(8,(${route.groups.tail}?${budget.groups.base}-${budget.groups.cost}:${budget.groups.base})-(${route.groups.agent}==="codex"?9:0))`) : null,
     compactAgent: route.groups.agent,

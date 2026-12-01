@@ -16,6 +16,12 @@ const TRUSTED = {
   context: ['be1f7604ab036f01d4cf8c51e96901b28e7fa3764911ec8b87525fe0a5e2cfe4'],
   provider: ['cf19e05db6c47c2a1d4b2f889a5294f24262cfc80df1c97311bf0046e54ae5a5'],
   effort: ['7c278610ed316db60d4b7f8138b814c020e481f0c591beb3a5fc507621b59036'],
+  // 0.0.854/0.0.856 scope Codex service tiers per model while sharing global speed persistence.
+  codexBundle: ['e846f24d2c385dc81737ea694754c5c6c293b335e7bec51a8cde7d8e25d72718'],
+  codexCatalog: ['5adcdbc52a43b667ddbcf202d7838026e560c2906acffe97e698d52f4882ab07'],
+  codexPreference: ['46baf291b7c144f7e11d03e37b5e5920097c7ed81f19f4ceeb2e9814f730d452'],
+  codexTurnTier: ['a19c8c1382850792304695ccdfde5a757116752606d450671f07789ff2c1b488'],
+  codexCatalogHelper: ['2b14e3301aec7031cd664f9405337d5ce56cfa5d3f4f85d3881d7aaa71f4f889'],
 };
 
 class CompatibilityError extends Error {
@@ -138,20 +144,59 @@ function trusted(source, name, family, evidence) {
 
 function detectBackend(source) {
   checkSource(source);
-  const override = only(source, regex(String.raw`function (?<override>@ID)\((?<argument>@ID)=\[\]\)\{if\(\k<argument>\["some"\]\((?<item>@ID)=>\k<item>\["trimStart"\]\(\)\["startsWith"\]\("service_tier="\)\)\)return null;let (?<tier>@ID)=(?<preference>@ID)\(\);return \k<tier>&&(?<catalog>@ID)\(\)\["some"\]\(\k<item>=>\k<item>\["id"\]===\k<tier>\)\?"service_tier="\+\k<tier>:null\}`), 'Codex service tier override');
-  const spec = { ...override.groups, overrideBody: override[0] };
-  const catalog = only(source, regex(String.raw`function ${escape(spec.catalog)}\(\)\{let (?<set>@ID)=new Set,(?<list>@ID)=\[\];for\(let (?<row>@ID) of Object\["values"\]\((?<models>@ID)\(\)\)\)for\(let (?<entry>@ID) of \k<row>\)\k<set>\["has"\]\(\k<entry>\["id"\]\)\|\|\(\k<set>\["add"\]\(\k<entry>\["id"\]\),\k<list>\["push"\]\(\k<entry>\)\);return \k<list>\}`), 'Codex service tier catalog');
+  const legacyMatches = [...source.matchAll(regex(String.raw`function (?<override>@ID)\((?<argument>@ID)=\[\]\)\{if\(\k<argument>\["some"\]\((?<item>@ID)=>\k<item>\["trimStart"\]\(\)\["startsWith"\]\("service_tier="\)\)\)return null;let (?<tier>@ID)=(?<preference>@ID)\(\);return \k<tier>&&(?<catalog>@ID)\(\)\["some"\]\(\k<item>=>\k<item>\["id"\]===\k<tier>\)\?"service_tier="\+\k<tier>:null\}`))];
+  if (legacyMatches.length > 1) fail('structure-mismatch', `Codex service tier override: expected exactly one match, found ${legacyMatches.length}`, { label: 'Codex service tier override', matches: legacyMatches.length });
+  if (legacyMatches.length === 1) {
+    const override = legacyMatches[0];
+    const spec = { mode: 'legacy', ...override.groups, overrideBody: override[0] };
+    const catalog = only(source, regex(String.raw`function ${escape(spec.catalog)}\(\)\{let (?<set>@ID)=new Set,(?<list>@ID)=\[\];for\(let (?<row>@ID) of Object\["values"\]\((?<models>@ID)\(\)\)\)for\(let (?<entry>@ID) of \k<row>\)\k<set>\["has"\]\(\k<entry>\["id"\]\)\|\|\(\k<set>\["add"\]\(\k<entry>\["id"\]\),\k<list>\["push"\]\(\k<entry>\)\);return \k<list>\}`), 'Codex service tier catalog');
+    Object.assign(spec, catalog.groups, { catalogBody: catalog[0] });
+    const preference = only(source, regex(String.raw`function ${escape(spec.preference)}\((?<configArg>@ID)=(?<config>@ID)\(\)\)\{let (?<value>@ID)=typeof \k<configArg>\["codexServiceTier"\]=="string"\?\k<configArg>\["codexServiceTier"\]\["trim"\]\(\):"";return \k<value>&&\k<value>\["toLowerCase"\]\(\)!=="default"\?\k<value>:null\}`), 'Codex persisted service tier');
+    Object.assign(spec, preference.groups);
+    only(source, regex(String.raw`(?<frame>@ID)\["serviceTier"\]!==void 0\)\{if\((?<agent>@ID)!=="codex"\)throw new Error\("serviceTier applies to codex only"\);let (?<value>@ID)=\k<frame>\["serviceTier"\]\["trim"\]\(\);(?<config>@ID)\["codexServiceTier"\]=\k<value>&&\k<value>\["toLowerCase"\]\(\)!=="default"\?\k<value>:void 0\}`), 'Codex service tier setter');
+    only(source, regex(String.raw`\.\.\.@ID==="codex"\?\{"serviceTiers":${escape(spec.catalog)}\(\)\}:\{\}`), 'Codex catalog exposure');
+    only(source, regex(String.raw`let (?<value>@ID)=${escape(spec.override)}\((?<args>@ID)\);return \k<value>&&\k<args>\["push"\]\(\k<value>\),\k<args>\}`), 'Codex runner override application');
+    return { compatible: true, spec, evidence: [
+      { family: 'backend-override', function: spec.override, fingerprint: structuralFingerprint(spec.overrideBody) },
+      { family: 'backend-catalog', function: spec.catalog, fingerprint: structuralFingerprint(spec.catalogBody) },
+      { family: 'backend-contract', checks: ['preference', 'setter', 'catalog-exposure', 'runner-application'] },
+    ] };
+  }
+
+  const override = only(source, regex(String.raw`function (?<override>@ID)\((?<argument>@ID)=\[\]\)\{let (?<existing>@ID)=\k<argument>\["find"\]\((?<item>@ID)=>\k<item>\["trimStart"\]\(\)\["startsWith"\]\("service_tier="\)\);if\(\k<existing>\)return\{"override":null,"speed":\k<existing>\["trim"\]\(\)\["slice"\]\(13\)\["replace"\]\(\/\^\(\["'\]\)\(\.\*\)\\1\$\/,"\$2"\)\|\|"none"\};let (?<tier>@ID)=(?<preference>@ID)\(\);return \k<tier>\?(?<relayCheck>@ID)\(\k<argument>\)\?\{"override":null,"speed":"withheld"\}:(?<catalog>@ID)\(\)\["some"\]\(@ID=>@ID\["id"\]===\k<tier>\)\?\{"override":"service_tier="\+\k<tier>,"speed":\k<tier>\}:\{"override":null,"speed":"unoffered"\}:\{"override":null,"speed":"none"\}\}`), 'Codex service tier override');
+  const spec = { mode: 'model-scoped', ...override.groups, overrideBody: override[0] };
+  const catalog = only(source, regex(String.raw`function ${escape(spec.catalog)}\(\)\{return (?<tiersBundle>@ID)\(\)\["all"\]\}`), 'Codex service tier catalog');
   Object.assign(spec, catalog.groups, { catalogBody: catalog[0] });
+  const bundle = only(source, regex(String.raw`function ${escape(spec.tiersBundle)}\(\)\{let (?<modelsMap>@ID)=(?<models>@ID)\(\),(?<set>@ID)=new Set,(?<list>@ID)=\[\];for\(let (?<row>@ID) of Object\["values"\]\(\k<modelsMap>\)\)for\(let (?<entry>@ID) of \k<row>\)\k<set>\["has"\]\(\k<entry>\["id"\]\)\|\|\(\k<set>\["add"\]\(\k<entry>\["id"\]\),\k<list>\["push"\]\(\k<entry>\)\);return\{"all":\k<list>,"byModel":\k<modelsMap>\}\}`), 'Codex service tier bundle');
+  Object.assign(spec, bundle.groups, { bundleBody: bundle[0] });
   const preference = only(source, regex(String.raw`function ${escape(spec.preference)}\((?<configArg>@ID)=(?<config>@ID)\(\)\)\{let (?<value>@ID)=typeof \k<configArg>\["codexServiceTier"\]=="string"\?\k<configArg>\["codexServiceTier"\]\["trim"\]\(\):"";return \k<value>&&\k<value>\["toLowerCase"\]\(\)!=="default"\?\k<value>:null\}`), 'Codex persisted service tier');
-  Object.assign(spec, preference.groups);
+  Object.assign(spec, preference.groups, { preferenceBody: preference[0] });
+  only(source, regex(String.raw`function ${escape(spec.relayCheck)}\((?<arg>@ID)\)\{let (?<provider>@ID)=null;for\(let (?<item>@ID) of \k<arg>\)\{let (?<eq>@ID)=\k<item>\["indexOf"\]\("="\);\k<eq><0\|\|\k<item>\["slice"\]\(0,\k<eq>\)\["trim"\]\(\)!=="model_provider"\|\|\(\k<provider>=\k<item>\["slice"\]\(\k<eq>\+1\)\["trim"\]\(\)\["replace"\]\(\/\^\(\["'\]\)\(\.\*\)\\1\$\/,"\$2"\)\)\}return \k<provider>===@ID\}`), 'Codex relay provider check');
+  const turnHead = only(source, regex(String.raw`function (?<turnTier>@ID)\((?<turnArg>@ID),(?<turnModel>@ID),(?<turnOverrides>@ID)=\[\]\)\{let (?<trimmed>@ID)=\k<turnArg>\?\.\["trim"\]\(\);if\(!\k<trimmed>\)return\{"param":void 0,"speed":null\};if\(${escape(spec.relayCheck)}\(\k<turnOverrides>\)\)return\{"param":null,"speed":\k<trimmed>==="default"\?"none":"withheld"\};if\(`), 'Codex turn service tier');
+  const turnBody = extractFunction(source, turnHead.groups.turnTier);
+  Object.assign(spec, turnHead.groups, { turnBody });
+  const catalogHelper = only(source, regex(String.raw`function (?<catalogHelper>@ID)\(\)\{let\{all:@ID,byModel:@ID\}=${escape(spec.tiersBundle)}\(\);return\{"serviceTiers":@ID,"serviceTiersByModel":@ID\}\}`), 'Codex catalog helper');
+  Object.assign(spec, catalogHelper.groups, { catalogHelperBody: catalogHelper[0] });
+  only(source, regex(String.raw`function @ID\((?<arg>@ID)=\[\]\)\{return ${escape(spec.override)}\(\k<arg>\)\["override"\]\}`), 'Codex TUI service tier override');
   only(source, regex(String.raw`(?<frame>@ID)\["serviceTier"\]!==void 0\)\{if\((?<agent>@ID)!=="codex"\)throw new Error\("serviceTier applies to codex only"\);let (?<value>@ID)=\k<frame>\["serviceTier"\]\["trim"\]\(\);(?<config>@ID)\["codexServiceTier"\]=\k<value>&&\k<value>\["toLowerCase"\]\(\)!=="default"\?\k<value>:void 0\}`), 'Codex service tier setter');
-  only(source, regex(String.raw`\.\.\.@ID==="codex"\?\{"serviceTiers":${escape(spec.catalog)}\(\)\}:\{\}`), 'Codex catalog exposure');
-  only(source, regex(String.raw`let (?<value>@ID)=${escape(spec.override)}\((?<args>@ID)\);return \k<value>&&\k<args>\["push"\]\(\k<value>\),\k<args>\}`), 'Codex runner override application');
-  return { compatible: true, spec, evidence: [
-    { family: 'backend-override', function: spec.override, fingerprint: structuralFingerprint(spec.overrideBody) },
-    { family: 'backend-catalog', function: spec.catalog, fingerprint: structuralFingerprint(spec.catalogBody) },
-    { family: 'backend-contract', checks: ['preference', 'setter', 'catalog-exposure', 'runner-application'] },
-  ] };
+  only(source, regex(String.raw`\.\.\.@ID==="codex"\?${escape(spec.catalogHelper)}\(\):\{\}`), 'Codex catalog exposure');
+  only(source, regex(String.raw`let (?<value>@ID)=${escape(spec.override)}\((?<args>@ID)\);return @ID\(@ID\["kernelSessionId"\],\k<value>\["speed"\]\),\k<value>\["override"\]&&\k<args>\["push"\]\(\k<value>\["override"\]\),\k<args>\}`), 'Codex runner override application');
+  const evidence = [];
+  for (const [family, name, body] of [
+    ['codexBundle', spec.tiersBundle, spec.bundleBody],
+    ['codexCatalog', spec.catalog, spec.catalogBody],
+    ['codexPreference', spec.preference, spec.preferenceBody],
+    ['codexTurnTier', spec.turnTier, spec.turnBody],
+    ['codexCatalogHelper', spec.catalogHelper, spec.catalogHelperBody],
+  ]) {
+    const fingerprint = structuralFingerprint(body);
+    evidence.push({ family, function: name, fingerprint });
+    if (!TRUSTED[family]?.includes(fingerprint)) {
+      fail('unverified-structure', `${family} function structure has changed; manual adaptation is required`, { family, function: name, fingerprint });
+    }
+  }
+  evidence.push({ family: 'backend-contract', checks: ['override', 'relayCheck', 'tuiOverride', 'preference', 'setter', 'catalog-exposure', 'runner-application'] });
+  return { compatible: true, spec, evidence };
 }
 
 function detectFrontend(source) {
@@ -214,11 +259,22 @@ function detectFrontend(source) {
 
 function patchBackend(source) {
   const detected = detectBackend(source), s = detected.spec;
-  const catalog = s.catalogBody.replace(`let ${s.set}=new Set,${s.list}=[];`, `/* mirasim-speed-picker:explicit-standard-v1 */let ${s.set}=new Set(["standard"]),${s.list}=[${JSON.stringify(STANDARD_TIER)}];`);
-  const override = s.overrideBody.replace(`let ${s.tier}=${s.preference}();return`, `let ${s.tier}=${s.preference}();if(${s.tier}==="standard")return "service_tier=default";return`);
-  let patched = once(source, s.catalogBody, catalog, 'service tier catalog');
+  if (s.mode === 'legacy') {
+    const catalog = s.catalogBody.replace(`let ${s.set}=new Set,${s.list}=[];`, `/* mirasim-speed-picker:explicit-standard-v1 */let ${s.set}=new Set(["standard"]),${s.list}=[${JSON.stringify(STANDARD_TIER)}];`);
+    const override = s.overrideBody.replace(`let ${s.tier}=${s.preference}();return`, `let ${s.tier}=${s.preference}();if(${s.tier}==="standard")return "service_tier=default";return`);
+    if (catalog === s.catalogBody || override === s.overrideBody) fail('structure-mismatch', 'Failed to apply legacy Codex service tier patch');
+    let patched = once(source, s.catalogBody, catalog, 'service tier catalog');
+    patched = once(patched, s.overrideBody, override, 'service tier override');
+    return { source: patched, changes: ['Advertise explicit Standard tier', 'Map Standard to service_tier=default'], evidence: detected.evidence, metadata: s };
+  }
+  const bundle = s.bundleBody.replace(`,${s.set}=new Set,${s.list}=[];`, `;/* mirasim-speed-picker:explicit-standard-v1 */let ${s.set}=new Set(["standard"]),${s.list}=[${JSON.stringify(STANDARD_TIER)}];`);
+  const override = s.overrideBody.replace(`let ${s.tier}=${s.preference}();return`, `let ${s.tier}=${s.preference}();if(${s.tier}==="standard")return ${s.relayCheck}(${s.argument})?{"override":null,"speed":"withheld"}:{"override":"service_tier=default","speed":"standard"};return`);
+  const turn = s.turnBody.replace(`if(${s.trimmed}==="default")return{"param":"default","speed":"default"};`, `if(${s.trimmed}==="default")return{"param":"default","speed":"default"};if(${s.trimmed}==="standard")return{"param":"default","speed":"standard"};`);
+  if (bundle === s.bundleBody || override === s.overrideBody || turn === s.turnBody) fail('structure-mismatch', 'Failed to apply Codex service tier patch');
+  let patched = once(source, s.bundleBody, bundle, 'service tier catalog');
   patched = once(patched, s.overrideBody, override, 'service tier override');
-  return { source: patched, changes: ['Advertise explicit Standard tier', 'Map Standard to service_tier=default'], evidence: detected.evidence, metadata: s };
+  patched = once(patched, s.turnBody, turn, 'turn service tier mapping');
+  return { source: patched, changes: ['Advertise explicit Standard tier', 'Map Standard to service_tier=default', 'Map per-turn Standard to default serviceTier'], evidence: detected.evidence, metadata: s };
 }
 function patchFrontend(source, template) {
   if (typeof template !== 'string' || !template.includes('/* mirasim-speed-picker:v1 */')) throw new TypeError('A complete speed-picker template is required');

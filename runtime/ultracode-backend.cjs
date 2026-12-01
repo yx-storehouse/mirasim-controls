@@ -6,7 +6,9 @@ const ID = '[$A-Z_a-z][$\\w]*';
 const TRUSTED = {
   setter: ['a19b6ec7909b86d5f5033c99fd1de373c51d785267a901fd69dc423cbf0c63cd',
     // 0.0.824 derives Qwen's valid effort rungs from its selected model.
-    'a16305ccf3f20c2b13f1ebd68ab8b3bd2cc571dab3c58579dee49d3903b5e51a'],
+    'a16305ccf3f20c2b13f1ebd68ab8b3bd2cc571dab3c58579dee49d3903b5e51a',
+    // 0.0.854+ resolves OpenCode effort options from the model's supported set.
+    'f5e73090eda0a7184cdd1a42ac6680c9360b07133fcb04aba76d819c9f20a871'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
@@ -20,6 +22,8 @@ const TRUSTED = {
     // 0.0.824 filters quota metadata to routed models, exposes native model
     // groups, and falls back to an available effort marked as the default.
     'cbebcae1a6110cc1c60a5608a253fb107915a4dd6724ad73cfbcebbe05baa621',
+    // 0.0.854+ forwards optional route hints and native Codex service-tier maps.
+    '24ce296650d6ae5affc523bffcb087c246e772d264330930a667a41fa4c8612a',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [
@@ -93,7 +97,7 @@ function detectUltracodeBackend(source) {
   const defaults = { ...defaultsHead.groups };
   defaults.body = extractFunction(source, defaults.name);
   const defaultsAccess = only(defaults.body, regex(String.raw`\.\.\.${escape(defaults.agent)}==="claude"\?\{"accessMode":(?<access>@ID)\(${escape(defaults.value)}\)\}:\{\}`), 'Claude persisted settings');
-  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)\)\{let @ID=@ID\(\k<agent>\),(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
+  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)(?:,@ID=null)?\)\{let @ID=@ID\(\k<agent>\),(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
   const catalog = { ...catalogHead.groups };
   catalog.body = extractFunction(source, catalog.name);
   const catalogAccess = only(catalog.body, regex(String.raw`\.\.\.${escape(catalog.agent)}==="claude"\?\{"outputStyles":await @ID\(\)\}:\{\}`), 'Claude catalog controls');

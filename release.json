@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "4.5.4",
+  "version": "4.5.5",
   "files": [
     {
       "path": "runtime/asar.cjs",
@@ -8,15 +8,15 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "7ae28f6804e5ddafa7b61f45dc303c42c91569c8976c00fc8ee4c23fba00b56f"
+      "sha256": "0e24af7b6307554b91ab124a79f0a5e8733decc96dced13482b701d3fbc9a3e3"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "c0ad48efaa369865fe15ea7968d2d9c220c3fb6f320c4308f5cd4ce79b9aec2a"
+      "sha256": "83fb1249538fa4fa683cd7065de745dcf3c28983b6f1325f31f05217ae5d2178"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
-      "sha256": "257cc9a1607155a0e548f702885cd173f2c56cf0ff0e70dbd02c3d68ab78bf3a"
+      "sha256": "a2812ad4b363ef9b78a75f6ffdb0dca1f25aa3476f7316ccea2abcd004e0d073"
     },
     {
       "path": "runtime/claude-controls-frontend.cjs",
@@ -32,7 +32,7 @@
     },
     {
       "path": "runtime/compat.cjs",
-      "sha256": "45050fe95d0fff5b30dcdf1b32be36d3077755950da8912dc3369b1769a75d70"
+      "sha256": "6ce08b0ee57d90491ed033becaafbca37bc793dd7640d56207bd84c636e0c7ee"
     },
     {
       "path": "runtime/diagnostic-error.cjs",
@@ -40,7 +40,7 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "65cf8f1f0f2d3bfca103bb5d6db366af557eae94c26668205331a38efd18cb27"
+      "sha256": "82d23e6b1262deeb666159c7273cd01945d61fcab9186a00883e3fac637d0d27"
     },
     {
       "path": "runtime/main.cjs",
@@ -48,7 +48,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "208d57819dd2dd9e425b8e01732bfc5892e473ef53950cc7a8235bbdda589cfb"
+      "sha256": "7a432d189a186010c1a6ccbb31a527a41922c41fd29fa81202bcad7babc2b6f6"
     },
     {
       "path": "runtime/run.ps1",
@@ -60,7 +60,7 @@
     },
     {
       "path": "runtime/ultracode-backend.cjs",
-      "sha256": "14fca183b6f3e171bbc8196df41c18188ea764a20758d83003471ba1f29fb685"
+      "sha256": "f3ffbbca7ad9ad989fc0dac7c6d6c032261287fec493325fd507c7f6465dc2a3"
     },
     {
       "path": "runtime/ultracode-frontend.cjs",

@@ -36,7 +36,11 @@ const NATIVE_LARGE_CONTEXT_BYOK = 'de08a550b7ec947700f6fe578e7c10ea7fdda8302a8a1
 const TRUSTED_LARGE_CONTEXT = {
   helper: 'f79f0cf1365fcdf82d2d9ea0b68129d372848c01e7f9feacb69697b19561708d',
   maximum: 'd1bcf8131c27983f003440d23ff72c16d7556beaf60e4b4f767b196d26ce2830',
-  resolver: 'ada4cdb987dd6aa0dfbce02a6cb0ce3910c5a22f04ad63a4eea1896652e6db23',
+  resolver: [
+    'ada4cdb987dd6aa0dfbce02a6cb0ce3910c5a22f04ad63a4eea1896652e6db23',
+    // 0.0.854+ falls back to built-in non-Claude/non-GPT roster windows before returning null.
+    '911cc981d18cc9b88ee709fb32819917287caa773ba9f4f5bb2158aeec62f602',
+  ],
   threshold: '3dd44c726e4f41198d1baccd2fe5138775e6d226ad6216a5f0ac0fbc735cec14',
 };
 const TRUSTED_NATIVE_AUTH = {
@@ -84,11 +88,12 @@ function detectNativeLargeContext(source, { byok, credentials, auth }, helperNam
   const threshold = { name: feature.threshold, body: only(source,
     new RegExp(`(?<![$\\w])${escape(feature.threshold)}=\\d+(?:e[+-]?\\d+)?(?=[,;])`, 'g'), 'Native Claude large-context threshold')[0] };
   const metadata = { helper, maximum, resolver, threshold }, evidence = [];
-  for (const [family, expected] of Object.entries(TRUSTED_LARGE_CONTEXT)) {
+  for (const [family, accepted] of Object.entries(TRUSTED_LARGE_CONTEXT)) {
+    const expected = Array.isArray(accepted) ? accepted : [accepted];
     const entry = metadata[family], actual = structuralFingerprint(entry.body);
-    if (actual !== expected) fail('claude-controls-unverified-structure', `Native Claude large-context ${family} changed; manual adaptation is required`, {
+    if (!expected.includes(actual)) fail('claude-controls-unverified-structure', `Native Claude large-context ${family} changed; manual adaptation is required`, {
       family: `native-auth-largeContext-${family}`, responsibility: 'Native Claude resolved-context limit and 1M-context default',
-      function: entry.name, expectedFingerprints: [expected], actualFingerprint: actual, fingerprint: actual,
+      function: entry.name, expectedFingerprints: expected, actualFingerprint: actual, fingerprint: actual,
     });
     evidence.push({ family: `native-auth-largeContext-${family}`, function: entry.name, fingerprint: actual });
   }
