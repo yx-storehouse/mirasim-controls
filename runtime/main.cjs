@@ -16,7 +16,7 @@ async function main() {
   if (!['install', 'status', 'restore', 'diagnose'].includes(action)) throw new Error('操作必须是 install、status、restore 或 diagnose');
   const manager = createManager();
   const discovered = manager.discover();
-  console.log(`\nMirasim 控制区 · 一键工具包 ${KIT_VERSION}\nCodex 速度选择 + Claude Fast 开关 + Claude Ultracode 开关\n`);
+  console.log(`\nMirasim 控制区 · 一键工具包 ${KIT_VERSION}\nCodex 速度选择 + Claude Fast / Ultracode 开关 + Antigravity /boost 增强\n`);
   const label = target => discovered.labels?.[target] || target;
   console.log(`检测目标：${discovered.targets.map(label).join('、')}\n`);
   for (const entry of discovered.ignored || []) console.log(`跳过旧缓存 ${entry.version}：${entry.reason}`);

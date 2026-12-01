@@ -12,7 +12,7 @@ const { parseAsar } = require('../runtime/asar.cjs');
 const { KIT_VERSION } = require('../runtime/cache-manager.cjs');
 
 const VERSION = '0.0.774';
-const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth'];
+const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost'];
 const INPUT = 'renderer/assets/input.js';
 const CATALOG = 'renderer/assets/state-catalog.js';
 const UNRELATED = 'renderer/assets/unrelated.js';

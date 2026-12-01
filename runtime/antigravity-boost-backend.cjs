@@ -1,0 +1,1029 @@
+'use strict';
+
+const crypto = require('node:crypto');
+
+const MARKER = 'mirasim-antigravity-boost:backend-v1';
+const ID = '[$A-Z_a-z][$\\w]*';
+
+// Native built-in Antigravity slash commands observed from `agy acp` (1.5.21+)
+// `available_commands_update`, excluding `compact` and `swarm` which Mirasim
+// already declares natively in x5l["antigravity"].
+const ANTIGRAVITY_BUILTIN_COMMANDS = Object.freeze([
+  { name: 'boost', description: 'Invoke the Boost multi-agent orchestrator for complex tasks.' },
+  { name: 'goal', description: 'Run until the specified goal is completely finished.' },
+  { name: 'plan', description: 'Plan carefully before executing a task.' },
+  { name: 'grill-me', description: 'Interview me to align on a plan.' },
+  { name: 'teamwork', description: 'Invoke a team of agents to autonomously tackle large projects.' },
+  { name: 'schedule', description: 'Run an instruction on a recurring schedule or as a one-time timer.' },
+  { name: 'browser', description: 'Invoke a browser agent for web tasks.' },
+  { name: 'learn', description: 'Reflect on recent successes or corrections to capture reusable skills or rules.' },
+]);
+
+const TRUSTED = Object.freeze({
+  agyCommandsTable: ['9fcb7d7f0685e4d5047a1a08f71dc0ade74e7c5f288745b9586714979a8d1c9e'],
+  hostGetCommands: ['a78469b6a6b4d46b97d1ac207a3462256554324fbbbf3b8c75cdf17e30896e6f'],
+  agyNotification: [
+    // 0.0.842
+    'f8c43af22ba54d40d4bd9578800e319959a68955d7989253a4bff30c4492c2ba',
+    // 0.0.854 and 0.0.856
+    'e97899b9802031ade7d6dafd26744370c1e28c9416e4e32e0b4e281474d98404',
+  ],
+  agyActivityProbe: ['5a41384354537fc119d2258461d7f1d6ced98afafb575fbcecc8e7307c42f6fa'],
+  agySubagentFold: ['3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591'],
+  agySubagentWatch: ['52e278dfe227391db8589b5cc9bfdd82b581f074f286b7ee711d08a088b7c02e'],
+  agySubagentHistory: ['fbb654344aa59e515c4436f22c78b7811bad0cdeefe995f3742c0495d94397f1'],
+  hostSubagentReaders: ['d314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec'],
+  agyToolDetailReader: ['5482a00bbe890803134f33757fbaa4079e4d46ffe2ba663cc69fb11850e70d29'],
+});
+
+const RESPONSIBILITIES = Object.freeze({
+  agyCommandsTable: 'Antigravity built-in slash command table',
+  hostGetCommands: 'Host slash command list assembly',
+  agyNotification: 'Antigravity ACP notification dispatch',
+  agyActivityProbe: 'Antigravity background activity mtime probe',
+  agySubagentFold: 'Antigravity subagent transcript folder',
+  agySubagentWatch: 'Antigravity live subagent coordinator',
+  agySubagentHistory: 'Antigravity historical subagent loader',
+  hostSubagentReaders: 'Host subagent trail and report readers',
+  agyToolDetailReader: 'Antigravity lazy tool detail reader',
+});
+
+const KEYWORDS = new Set(('function const let var if else return throw new typeof void null true false for of in while do break continue switch case default try catch finally async await yield class extends static get set delete this super instanceof import export from as with debugger').split(' '));
+const BUILTINS = new Set(('Object Array String Number Boolean Math JSON Error TypeError Promise Set Map WeakMap WeakSet Date RegExp Symbol Intl BigInt Infinity NaN undefined window document globalThis console setTimeout clearTimeout setInterval clearInterval requestAnimationFrame cancelAnimationFrame getComputedStyle Buffer process').split(' '));
+const REGEX_PREV_KEYWORDS = new Set(['return', 'case', 'throw', 'typeof', 'void', 'delete', 'in', 'instanceof', 'of', 'new', 'else', 'do', 'await', 'yield']);
+
+function fail(code, message, details = {}) {
+  const error = new Error(message);
+  error.code = code;
+  error.details = details;
+  throw error;
+}
+function escape(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+function regex(pattern) { return new RegExp(pattern.replaceAll('@ID', ID), 'g'); }
+function only(source, pattern, label) {
+  const matches = [...source.matchAll(pattern)];
+  if (matches.length !== 1) fail('antigravity-boost-structure-mismatch', `${label}: expected one match, found ${matches.length}`);
+  return matches[0];
+}
+function replaceOnce(source, before, after, label) {
+  const first = source.indexOf(before);
+  if (first < 0 || source.indexOf(before, first + before.length) >= 0) {
+    fail('antigravity-boost-structure-mismatch', `${label}: missing or ambiguous anchor`);
+  }
+  return source.slice(0, first) + after + source.slice(first + before.length);
+}
+
+function balancedJsEnd(source, start, open = '{', close = '}') {
+  let depth = 0, lastToken = '', lastChar = '';
+  for (let i = start; i < source.length; i++) {
+    const c = source[i];
+    if (c === ' ' || c === '\t' || c === '\r' || c === '\n') continue;
+    if (source.startsWith('/*', i)) {
+      const end = source.indexOf('*/', i + 2);
+      if (end < 0) fail('invalid-source', 'Unterminated block comment');
+      i = end + 1;
+      continue;
+    }
+    if (source.startsWith('//', i)) {
+      const end = source.indexOf('\n', i + 2);
+      if (end < 0) break;
+      i = end;
+      continue;
+    }
+    if (c === '"' || c === "'") {
+      i++;
+      for (; i < source.length; i++) {
+        if (source[i] === '\\') { i++; continue; }
+        if (source[i] === c) break;
+      }
+      lastToken = ''; lastChar = 'S';
+      continue;
+    }
+    if (c === '`') {
+      i++;
+      for (; i < source.length; i++) {
+        if (source[i] === '\\') { i++; continue; }
+        if (source[i] === '$' && source[i + 1] === '{') {
+          i = balancedJsEnd(source, i + 1, '{', '}') - 1;
+          continue;
+        }
+        if (source[i] === '`') break;
+      }
+      lastToken = ''; lastChar = 'S';
+      continue;
+    }
+    if (c === '/' && (lastChar === '' || '([{:;,=!?&|+-*%^~<>'.includes(lastChar) || REGEX_PREV_KEYWORDS.has(lastToken))) {
+      i++;
+      let inClass = false;
+      for (; i < source.length; i++) {
+        if (source[i] === '\\') { i++; continue; }
+        if (source[i] === '[') { inClass = true; continue; }
+        if (source[i] === ']') { inClass = false; continue; }
+        if (!inClass && source[i] === '/') break;
+      }
+      while (i + 1 < source.length && /[a-z]/i.test(source[i + 1])) i++;
+      lastToken = ''; lastChar = 'R';
+      continue;
+    }
+    if (c === open) depth++;
+    if (c === close && --depth === 0) return i + 1;
+    if (/[$A-Z_a-z]/.test(c)) {
+      let j = i + 1;
+      while (j < source.length && /[$\w]/.test(source[j])) j++;
+      lastToken = source.slice(i, j); lastChar = 'I'; i = j - 1;
+      continue;
+    }
+    if (/\d/.test(c)) {
+      let j = i + 1;
+      while (j < source.length && /[\d.eExXa-fA-F_]/.test(source[j])) j++;
+      lastToken = ''; lastChar = 'N'; i = j - 1;
+      continue;
+    }
+    lastToken = ''; lastChar = c;
+  }
+  fail('invalid-source', `Unbalanced ${open}${close} expression`);
+}
+
+function tokenizeJs(source) {
+  const result = [];
+  let i = 0;
+  const push = (type, value) => result.push({ type, value });
+  function quoted(quote) {
+    const start = i++;
+    while (i < source.length) {
+      if (source[i] === '\\') { i += 2; continue; }
+      if (source[i] === quote) { i++; push('literal', source.slice(start, i)); return; }
+      i++;
+    }
+    fail('invalid-source', 'Unterminated quoted literal');
+  }
+  function template() {
+    let start = i++;
+    while (i < source.length) {
+      if (source[i] === '\\') { i += 2; continue; }
+      if (source[i] === '`') { i++; push('literal', source.slice(start, i)); return; }
+      if (source[i] === '$' && source[i + 1] === '{') {
+        push('literal', source.slice(start, i));
+        push('punct', '${');
+        i += 2;
+        code(true);
+        start = i;
+        continue;
+      }
+      i++;
+    }
+    fail('invalid-source', 'Unterminated template literal');
+  }
+  function regexLiteral() {
+    const start = i++;
+    let inClass = false;
+    while (i < source.length) {
+      if (source[i] === '\\') { i += 2; continue; }
+      if (source[i] === '[') { inClass = true; i++; continue; }
+      if (source[i] === ']') { inClass = false; i++; continue; }
+      if (!inClass && source[i] === '/') {
+        i++;
+        while (i < source.length && /[a-z]/i.test(source[i])) i++;
+        push('literal', source.slice(start, i));
+        return;
+      }
+      i++;
+    }
+    fail('invalid-source', 'Unterminated regex literal');
+  }
+  function canStartRegex() {
+    const prev = result[result.length - 1];
+    if (!prev) return true;
+    if (prev.type === 'id') return REGEX_PREV_KEYWORDS.has(prev.value);
+    if (prev.type === 'punct') return ![']', ')', '++', '--'].includes(prev.value);
+    return false;
+  }
+  function code(interpolation = false) {
+    let braces = 0;
+    while (i < source.length) {
+      const c = source[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (source.startsWith('//', i)) { const end = source.indexOf('\n', i + 2); i = end < 0 ? source.length : end + 1; continue; }
+      if (source.startsWith('/*', i)) { const end = source.indexOf('*/', i + 2); if (end < 0) fail('invalid-source', 'Unterminated comment'); i = end + 2; continue; }
+      if (c === '"' || c === "'") { quoted(c); continue; }
+      if (c === '`') { template(); continue; }
+      if (c === '/' && canStartRegex()) { regexLiteral(); continue; }
+      if (interpolation && c === '}' && braces === 0) { push('punct', '}'); i++; return; }
+      if (c === '{') braces++;
+      if (c === '}') braces--;
+      const identifier = /^[$A-Z_a-z][$\w]*/.exec(source.slice(i));
+      if (identifier) { push('id', identifier[0]); i += identifier[0].length; continue; }
+      const number = /^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i.exec(source.slice(i));
+      if (number) { push('literal', number[0]); i += number[0].length; continue; }
+      const operator = /^(?:===|!==|>>>|\*\*|=>|==|!=|<=|>=|&&|\|\||\?\?|\?\.|\+\+|--|\+=|-=|\*=|\/=|\.\.\.|<<|>>)/.exec(source.slice(i));
+      push('punct', operator ? operator[0] : c); i += operator ? operator[0].length : 1;
+    }
+    if (interpolation) fail('invalid-source', 'Unterminated template expression');
+  }
+  code();
+  return result;
+}
+
+function structuralFingerprintRegexSafe(source) {
+  const list = tokenizeJs(source), names = new Map();
+  const normalized = list.map((token, i) => {
+    if (token.type !== 'id') return `${token.type}:${token.value}`;
+    const previous = list[i - 1]?.value, next = list[i + 1]?.value;
+    const property = previous === '.' || previous === '?.' || next === ':' && ['{', ','].includes(previous);
+    if (property || KEYWORDS.has(token.value) || BUILTINS.has(token.value)) return `id:${token.value}`;
+    if (!names.has(token.value)) names.set(token.value, `v${names.size}`);
+    return `binding:${names.get(token.value)}`;
+  });
+  return crypto.createHash('sha256').update(normalized.join('\n')).digest('hex');
+}
+
+function extractBlockAt(source, startIdx) {
+  const brace = source.indexOf('{', startIdx);
+  if (brace < 0) fail('antigravity-boost-structure-mismatch', 'Missing opening brace for target block');
+  const end = balancedJsEnd(source, brace, '{', '}');
+  return source.slice(startIdx, end);
+}
+
+function detectAntigravityBoostBackend(source) {
+  if (typeof source !== 'string') throw new TypeError('Backend source must be a string');
+  if (source.includes(MARKER)) {
+    fail('antigravity-boost-already-present', 'Antigravity /boost support patch is already present; prepare from the verified original backup.');
+  }
+  // Pre-Antigravity Mirasim builds or isolated Codex/Claude unit fixtures do not
+  // contain Antigravity command/subagent plumbing. Keep them cleanly unaffected.
+  const hasAgyCommands = source.includes('"antigravity":[{"name":"compact"');
+  const hasAgySubagents = source.includes('Created the following subagent');
+  if (!hasAgyCommands && !hasAgySubagents) {
+    return {
+      compatible: true,
+      supported: false,
+      evidence: [{ family: 'antigravity-boost', status: 'not-applicable' }],
+      metadata: null,
+    };
+  }
+
+  // 1. x5l["antigravity"] built-in command array
+  const cmdsMatch = only(
+    source,
+    regex(String.raw`"antigravity":\[\{"name":"compact","description":"Compact the conversation context","minVersion":(?<compactMin>@ID)\},\{"name":"swarm","description":"[^"]+","minVersion":(?<swarmMin>@ID)\}\](?=\})`),
+    'Antigravity built-in slash command table'
+  );
+  const agyCommandsTable = {
+    name: 'antigravityCommands',
+    body: cmdsMatch[0],
+    compactMin: cmdsMatch.groups.compactMin,
+    swarmMin: cmdsMatch.groups.swarmMin,
+  };
+
+  // 2. host["getCommands"]
+  const getCmdMatch = only(
+    source,
+    regex(String.raw`async\["getCommands"\]\((?<agent>@ID),(?<workdir>@ID),(?<all>@ID)=true\)\{let (?<seen>@ID)=new Set,(?<out>@ID)=\[\];for\(let @ID of @ID\(\k<agent>\)\)`),
+    'Host getCommands method'
+  );
+  const hostGetCommands = {
+    name: 'getCommands',
+    ...getCmdMatch.groups,
+    body: extractBlockAt(source, getCmdMatch.index),
+  };
+
+  // 3. rge["onNotification"]
+  const notifMatch = only(
+    source,
+    regex(String.raw`\["onNotification"\]\((?<method>@ID),(?<params>@ID),(?<state>@ID),(?<seen>@ID),(?<ctx>@ID)\)\{let (?<upd>@ID)=\k<method>==="session/update"\?\k<params>\?\.\["update"\]\?\?\k<params>:null,(?<rec>@ID)=this\["records"\]\["get"\]\(\k<state>\);`),
+    'Antigravity ACP onNotification'
+  );
+  const agyNotification = {
+    name: 'onNotification',
+    ...notifMatch.groups,
+    body: extractBlockAt(source, notifMatch.index),
+  };
+
+  // 4. Zyn(brain, since) background activity mtime probe
+  const zynMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<brain>@ID),(?<since>@ID)\)\{try\{let @ID=(?<pathMod>@ID)\["default"\]\["join"\]\(\k<brain>,"tasks"\);for\(let @ID of (?<fsMod>@ID)\["default"\]\["readdirSync"\]\(@ID\)\)`),
+    'Antigravity background activity probe'
+  );
+  const agyActivityProbe = {
+    ...zynMatch.groups,
+    body: extractBlockAt(source, zynMatch.index),
+  };
+
+  // 5. Oee class (subagent transcript folder)
+  const oeeMatch = only(
+    source,
+    regex(String.raw`(?<name>@ID)=class\{constructor\((?<subArg>@ID),(?<childArg>@ID),(?<parentArg>@ID),(?<fileArg>@ID),(?<readArg>@ID),(?<rowArg>@ID),(?<tellsArg>@ID)=\(@ID,@ID\)=>@ID\["name"\]==="send_message"&&@ID\["args"\]\["Recipient"\]===@ID\?(?<trimFn>@ID)\(@ID\["args"\]\["Message"\]\):null\)\{this\["sub"\]=\k<subArg>,this\["child"\]=\k<childArg>,this\["parent"\]=\k<parentArg>,this\["readStep"\]=\k<readArg>,this\["row"\]=\k<rowArg>,this\["tells"\]=\k<tellsArg>,this\["log"\]=new (?<gw>@ID)\(\k<fileArg>\)\}`),
+    'Antigravity subagent folder class'
+  );
+  const agySubagentFold = {
+    ...oeeMatch.groups,
+    body: extractBlockAt(source, oeeMatch.index),
+  };
+
+  // Extract helper bindings used inside Oee
+  const oeeInternals = {
+    tsFn: only(agySubagentFold.body, regex(String.raw`\["step"\]\((?<sArg>@ID)\)\{let @ID=(?<tsFn>@ID)\(\k<sArg>\);`), 'Oee timestamp helper').groups.tsFn,
+    unwrapFn: only(agySubagentFold.body, regex(String.raw`=(?<unwrapFn>@ID)\(@ID\["content"\]\?\?"",this\["child"\],@ID\["step_index"\],this\["readStep"\]\)\["trim"\]\(\)`), 'Oee step unwrap helper').groups.unwrapFn,
+    capCall: only(agySubagentFold.body, regex(String.raw`"input":(?<capFn>@ID)\(@ID\["input"\],(?<toolCap>@ID)\)`), 'Oee tool cap helper').groups,
+    textCap: only(agySubagentFold.body, regex(String.raw`\["text"\]=@ID\(@ID,(?<textCap>@ID)\)`), 'Oee text cap constant').groups.textCap,
+    cleanOut: only(agySubagentFold.body, regex(String.raw`=(?<cleanFn>@ID)\(@ID\(@ID\["content"\]\?\?"",this\["child"\],@ID\["step_index"\],this\["readStep"\]\)\)`), 'Oee output cleaner').groups.cleanFn,
+    sentRe: only(agySubagentFold.body, regex(String.raw`(?<sentRe>@ID)\["test"\]\(@ID\)&&this\["sent"\]\+\+`), 'Oee sent regex').groups.sentRe,
+  };
+
+  // 6. Bmt class (live subagent coordinator)
+  const bmtMatch = only(
+    source,
+    regex(String.raw`(?<name>@ID)=class\{constructor\((?<opts>@ID)\)\{this\["opts"\]=\k<opts>,this\["parentLog"\]=new (?<gw>@ID)\((?<pathMod>@ID)\["default"\]\["join"\]\(\k<opts>\["brain"\],"logs","transcript\.jsonl"\)\),this\["parentLog"\]\["skipToEnd"\]\(\)\}`),
+    'Antigravity live subagent watch class'
+  );
+  const agySubagentWatch = {
+    ...bmtMatch.groups,
+    body: extractBlockAt(source, bmtMatch.index),
+  };
+
+  const bmtInternals = {
+    pendingGrace: only(agySubagentWatch.body, regex(String.raw`this\["candidates"\]\["some"\]\(@ID=>@ID-@ID\["at"\]<(?<pendingGrace>@ID)\)`), 'Bmt pending grace').groups.pendingGrace,
+    pollInterval: only(agySubagentWatch.body, regex(String.raw`setInterval\(\(\)=>this\["poll"\]\(\),(?<pollInterval>@ID)\)`), 'Bmt poll interval').groups.pollInterval,
+    makeSub: only(agySubagentWatch.body, regex(String.raw`\{\.\.\.(?<makeSub>@ID)\(@ID,@ID\),"startedAt":Date\["now"\]\(\)\}`), 'Bmt Dmt helper').groups.makeSub,
+    childPathFn: only(agySubagentWatch.body, regex(String.raw`new ${escape(agySubagentFold.name)}\(@ID\["sub"\],@ID,this\["opts"\]\["parent"\],(?<childPathFn>@ID)\(@ID,this\["opts"\]\["home"\],false\)`), 'Bmt q7r helper').groups.childPathFn,
+    invokeName: only(agySubagentWatch.body, regex(String.raw`if\(@ID\["name"\]!==(?<invokeName>@ID)\)continue;let @ID=(?<keyFn>@ID)\(@ID\);`), 'Bmt invoke_subagent name').groups,
+    argsMatchFn: (() => {
+      const ms = [...agySubagentWatch.body.matchAll(regex(String.raw`\["findIndex"\]\(@ID=>(?<argsMatchFn>@ID)\(@ID\["args"\],@ID\["args"\]\)\)`))];
+      const names = [...new Set(ms.map(x => x.groups.argsMatchFn))];
+      if (ms.length !== 2 || names.length !== 1) fail('antigravity-boost-structure-mismatch', `Bmt args matcher: expected 2 consistent matches, found ${ms.length}`);
+      return names[0];
+    })(),
+    extractChildFn: only(agySubagentWatch.body, regex(String.raw`if\(@ID\["name"\]===${escape(only(agySubagentWatch.body, regex(String.raw`if\(@ID\["name"\]!==(?<invokeName>@ID)\)continue;`), 'invokeName').groups.invokeName)}\)\{let @ID=(?<extractChildFn>@ID)\(@ID\),@ID=@ID\?null:(?<cleanFn>@ID)\(@ID\)\|\|"invoke_subagent failed"`), 'Bmt child extractor').groups.extractChildFn,
+    stopAllRe: only(agySubagentWatch.body, regex(String.raw`if\(@ID\["type"\]==="SYSTEM_MESSAGE"\)\{if\((?<stopAllRe>@ID)\["test"\]\(@ID\)\)`), 'Bmt stop-all regex').groups.stopAllRe,
+    parseMsgsFn: only(agySubagentWatch.body, regex(String.raw`for\(let @ID of (?<parseMsgsFn>@ID)\(@ID\(@ID,this\["opts"\]\["parent"\],@ID\["step_index"\],this\["opts"\]\["readStep"\]\)\)\)`), 'Bmt message parser').groups.parseMsgsFn,
+    settleGrace: only(agySubagentWatch.body, regex(String.raw`Date\["now"\]\(\)-@ID\["endedAt"\]<(?<settleGrace>@ID)\?false:`), 'Bmt settle grace').groups.settleGrace,
+  };
+
+  // Module init thunk for Omt (containing Oee & Bmt) + fsMod / sizeCap
+  const omtInitMatch = only(
+    source,
+    regex(String.raw`,(?<omtInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?(?<fsMod>@ID)=@ID\(require\("node:fs"\),1\),${escape(agySubagentWatch.pathMod)}=@ID\(require\("node:path"\),1\),(?<meeInit>@ID)\(\),${escape(bmtInternals.invokeName.invokeName)}="invoke_subagent",${escape(oeeInternals.textCap)}=600,${escape(oeeInternals.capCall.toolCap)}=2e3,${escape(bmtInternals.pollInterval)}=process\["platform"\]==="win32"\?1e3:500,${escape(bmtInternals.settleGrace)}=15e3,${escape(bmtInternals.pendingGrace)}=5e3,(?<sizeCap>@ID)=4\*1024\*1024,`),
+    'Antigravity subagent module initializer'
+  );
+
+  // 7. j7r (history subagent loader) + its call site inside mXl
+  const j7rMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<id>@ID),(?<args>@ID),(?<child>@ID),(?<parent>@ID),(?<home>@ID),(?<failMsg>@ID),(?<readStep>@ID),(?<row>@ID)\)\{let (?<subObj>@ID)=${escape(bmtInternals.makeSub)}\(\k<id>,\k<args>\);if\(!\k<child>\)return `),
+    'Antigravity historical subagent loader'
+  );
+  const agySubagentHistory = {
+    ...j7rMatch.groups,
+    body: extractBlockAt(source, j7rMatch.index),
+  };
+
+  const mxlCallMatch = only(
+    source,
+    regex(String.raw`(?<subVar>@ID)=${escape(agySubagentHistory.name)}\((?<idVar>@ID),(?<argsVar>@ID),(?<childVar>@ID),(?<convVar>@ID),(?<homeVar>@ID),\k<childVar>\?null:@ID\(@ID\)\["trim"\]\(\)\|\|null,(?<readStepVar>@ID),(?<rowVar>@ID)\);(?<gkFn>@ID)\((?<draftVar>@ID),\k<subVar>\),\k<childVar>&&(?<subMap>@ID)\["set"\]\(\k<childVar>,\{"draft":\k<draftVar>,"sub":\k<subVar>\}\)`),
+    'Antigravity history parser j7r call site'
+  );
+
+  // Find brainDir helper `yw`, sqlite step reader `Smt`, and Pni module initializer (for Eni)
+  const brainHelper = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\(@ID,@ID=@ID\["default"\]\["homedir"\]\(\)\)\{return @ID\["default"\]\["join"\]\(@ID,"\.gemini","antigravity-cli","brain",@ID,"\.system_generated"\)\}`),
+    'Antigravity brain path helper'
+  ).groups.name;
+
+  const sqliteStepFactory = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\(@ID=@ID\["default"\]\["homedir"\]\(\)\)\{return\(@ID,@ID\)=>\{let @ID=[^;]{4,140};return @ID\["default"\]\["existsSync"\]\(@ID\)\?@ID\(@ID,@ID=>\{let @ID=@ID\["prepare"\]\("SELECT step_payload FROM steps WHERE idx = \?"\)\["get"\]\(@ID\);`),
+    'Antigravity sqlite step reader factory'
+  ).groups.name;
+
+  const pniInitMatch = only(
+    source,
+    regex(String.raw`,(?<pniInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?@ID=@ID\(require\("node:fs"\),1\),@ID=@ID\(require\("node:path"\),1\),${escape(omtInitMatch.groups.omtInit)}\(\),@ID\(\),${escape(omtInitMatch.groups.meeInit)}\(\)`),
+    'Antigravity history module initializer'
+  );
+
+  // 8. host["readSubAgentTrail"] & host["readSubAgentReport"]
+  const readersMatch = only(
+    source,
+    regex(String.raw`async\["readSubAgentTrail"\]\((?<s1>@ID),(?<a1>@ID)\)\{let\{agent:(?<ag1>@ID)\}=(?<parseKey>@ID)\(\k<s1>\);return \k<ag1>!=="claude"\?null:(?<claudeTrail>@ID)\(await this\["nativeWorkdirForSession"\]\(\k<s1>\),await this\["nativeIdForSession"\]\(\k<s1>\),\k<a1>\)\}async\["readSubAgentReport"\]\((?<s2>@ID),(?<c2>@ID)\)\{let\{agent:(?<ag2>@ID)\}=\k<parseKey>\(\k<s2>\);return \k<ag2>!=="claude"\?null:(?<claudeReport>@ID)\(await this\["nativeIdForSession"\]\(\k<s2>\),await this\["nativeWorkdirForSession"\]\(\k<s2>\),(?<osMod>@ID)\["default"\]\["homedir"\]\(\),\k<c2>\)\}`),
+    'Host subagent trail and report readers'
+  );
+  const hostSubagentReaders = {
+    name: 'readSubAgentTrail/Report',
+    ...readersMatch.groups,
+    body: readersMatch[0],
+  };
+
+  // 9. Lyi (Antigravity readToolDetail)
+  const lyiMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<conv>@ID),(?<callId>@ID),(?<calls>@ID),(?<home>@ID)=(?<osMod>@ID)\["default"\]\["homedir"\]\(\)\)\{let (?<m>@ID)=(?<re>@ID)\["exec"\]\(\k<callId>\);if\(\k<m>\)return (?<ldcFn>@ID)\(\k<conv>,Number\(\k<m>\[1\]\),Number\(\k<m>\[2\]\),\k<home>\);`),
+    'Antigravity lazy tool detail reader'
+  );
+  const agyToolDetailReader = {
+    ...lyiMatch.groups,
+    body: extractBlockAt(source, lyiMatch.index),
+  };
+  const lyiEmpty = only(
+    agyToolDetailReader.body,
+    regex(String.raw`if\(!@ID\|\|!@ID\|\|!${escape(agyToolDetailReader.conv)}\)return (?<empty>@ID);`),
+    'Lyi empty detail constant'
+  ).groups.empty;
+  const ldcBody = extractBlockAt(
+    source,
+    only(source, new RegExp(`function ${escape(agyToolDetailReader.ldcFn)}\\(`, 'g'), 'Lyi step detail helper').index
+  );
+  const lyiDropKeys = only(
+    source,
+    regex(String.raw`(?<dropKeys>@ID)=new Set\(\["toolSummary","toolAction"\]\),(?<emptyCheck>${escape(lyiEmpty)})=\{"input":null,"result":null\}`),
+    'Lyi metadata keys set'
+  ).groups.dropKeys;
+
+  // Verify onWire anchor inside rge.onNotification
+  const onWireAnchor = only(
+    agyNotification.body,
+    regex(String.raw`${escape(agyNotification.upd)}\["name"\]===${escape(bmtInternals.invokeName.invokeName)}&&${escape(agyNotification.rec)}\["subs"\]\["onWire"\]\(${escape(agyNotification.upd)}\["toolCallId"\],${escape(agyNotification.upd)}\["rawInput"\]\?\?${escape(agyNotification.upd)}\["args"\]\)`),
+    'Antigravity onNotification onWire hook'
+  )[0];
+
+  // Structural fingerprint verification (strict fail-closed)
+  const checkedItems = {
+    agyCommandsTable,
+    hostGetCommands,
+    agyNotification,
+    agyActivityProbe,
+    agySubagentFold,
+    agySubagentWatch,
+    agySubagentHistory,
+    hostSubagentReaders,
+    agyToolDetailReader,
+  };
+  const evidence = [];
+  for (const [family, item] of Object.entries(checkedItems)) {
+    const fingerprint = structuralFingerprintRegexSafe(item.body);
+    evidence.push({ family, function: item.name, fingerprint });
+    if (!TRUSTED[family]?.includes(fingerprint)) {
+      const responsibility = RESPONSIBILITIES[family];
+      fail(
+        'antigravity-boost-unverified-structure',
+        `${responsibility} (${family}, ${item.name}) logic changed; manual adaptation is required`,
+        {
+          family,
+          responsibility,
+          function: item.name,
+          fingerprint,
+          expectedFingerprints: [...(TRUSTED[family] || [])],
+          actualFingerprint: fingerprint,
+        }
+      );
+    }
+  }
+
+  return {
+    compatible: true,
+    supported: true,
+    evidence,
+    metadata: {
+      agyCommandsTable,
+      hostGetCommands,
+      agyNotification,
+      onWireAnchor,
+      agyActivityProbe,
+      agySubagentFold,
+      oeeInternals,
+      agySubagentWatch,
+      bmtInternals,
+      omtInit: omtInitMatch.groups.omtInit,
+      meeInit: omtInitMatch.groups.meeInit,
+      pniInit: pniInitMatch.groups.pniInit,
+      omtFsMod: omtInitMatch.groups.fsMod,
+      omtSizeCap: omtInitMatch.groups.sizeCap,
+      agySubagentHistory,
+      mxlCall: { match: mxlCallMatch[0], ...mxlCallMatch.groups },
+      brainHelper,
+      sqliteStepFactory,
+      hostSubagentReaders,
+      agyToolDetailReader,
+      lyiEmpty,
+      lyiDropKeys,
+      ldcBody,
+    },
+  };
+}
+
+function buildCommandsReplacement(m) {
+  const swarmMin = m.agyCommandsTable.swarmMin;
+  const extra = ANTIGRAVITY_BUILTIN_COMMANDS.map(
+    cmd => `,{"name":${JSON.stringify(cmd.name)},"description":${JSON.stringify(cmd.description)},"minVersion":${swarmMin}}`
+  ).join('');
+  return m.agyCommandsTable.body.slice(0, -1) + extra + ']';
+}
+
+function buildGetCommandsReplacement(m) {
+  const g = m.hostGetCommands;
+  const retAnchor = `return ${g.out}}`;
+  const mergeSnippet = `if(${g.agent}==="antigravity"&&globalThis.__mirasimAgyAcpCommands){for(let _mc of globalThis.__mirasimAgyAcpCommands.values()){if(!${g.seen}["has"](_mc["name"])){${g.seen}["add"](_mc["name"]);${g.out}["push"]({"name":_mc["name"],"description":_mc["description"],"source":"builtin"});}}}return ${g.out}}`;
+  return replaceOnce(g.body, retAnchor, mergeSnippet, 'Merge dynamic Antigravity ACP commands into getCommands');
+}
+
+function buildOnNotificationReplacement(m) {
+  const n = m.agyNotification;
+  const upd = n.upd, rec = n.rec;
+  const headerAnchor = `let ${upd}=${n.method}==="session/update"?${n.params}?.["update"]??${n.params}:null,${rec}=this["records"]["get"](${n.state});`;
+  const acpCapture =
+    `${headerAnchor}/* ${MARKER}:acp-commands */` +
+    `if(${upd}?.["sessionUpdate"]==="available_commands_update"&&Array["isArray"](${upd}["availableCommands"])){` +
+    `let _map=globalThis.__mirasimAgyAcpCommands||(globalThis.__mirasimAgyAcpCommands=new Map);` +
+    `for(let _c of ${upd}["availableCommands"]["slice"](0,128)){` +
+    `let _n=typeof _c?.["name"]=="string"?_c["name"]["trim"]():"";` +
+    `if(!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/["test"](_n))continue;` +
+    `let _d=typeof _c?.["description"]=="string"&&_c["description"]["trim"]()?_c["description"]["trim"]()["slice"](0,400):void 0;` +
+    `_map["set"](_n,{"name":_n,..._d?{"description":_d}:{}});` +
+    `}}` +
+    `if(${rec}&&${upd}?.["sessionUpdate"]==="tool_call_update"&&typeof ${upd}["toolCallId"]=="string"&&(${upd}["rawInput"]!=null||${upd}["args"]!=null)){` +
+    `${rec}["subs"]?.["onWireUpdate"]?.(${upd}["toolCallId"],${upd}["rawInput"]??${upd}["args"]);` +
+    `}`;
+  return replaceOnce(n.body, headerAnchor, acpCapture, 'Capture ACP available_commands_update and late invoke_subagent rawInput');
+}
+
+function buildActivityProbeReplacement(m) {
+  const z = m.agyActivityProbe;
+  return (
+    `function ${z.name}(${z.brain},${z.since}){` +
+    `/* ${MARKER}:recursive-activity */` +
+    `let _seen=new Set,_walk=(_b,_d)=>{` +
+    `if(!_b||_d>6||_seen["has"](_b))return false;_seen["add"](_b);` +
+    `try{let _t=${z.pathMod}["default"]["join"](_b,"tasks");for(let _f of ${z.fsMod}["default"]["readdirSync"](_t))if(${z.fsMod}["default"]["statSync"](${z.pathMod}["default"]["join"](_t,_f))["mtimeMs"]>${z.since})return true}catch{}` +
+    `if(_d>0){try{let _l=${z.pathMod}["default"]["join"](_b,"logs","transcript.jsonl");if(${z.fsMod}["default"]["statSync"](_l)["mtimeMs"]>${z.since})return true}catch{}}` +
+    `try{let _r=${z.pathMod}["default"]["dirname"](${z.pathMod}["default"]["dirname"](_b));` +
+    `for(let _g of ${z.fsMod}["default"]["readdirSync"](${z.pathMod}["default"]["join"](_b,"subagents"))){` +
+    `if(!_g["endsWith"](".json"))continue;` +
+    `let _cid=_g["slice"](0,-5);if(!/^[A-Za-z0-9][A-Za-z0-9-]*$/["test"](_cid))continue;` +
+    `let _cb=${z.pathMod}["default"]["join"](_r,_cid,".system_generated");` +
+    `if(_walk(_cb,_d+1))return true;` +
+    `}}catch{}` +
+    `return false;};` +
+    `return _walk(${z.brain},0)}`
+  );
+}
+
+function buildOeeReplacement(m) {
+  const o = m.agySubagentFold;
+  const oi = m.oeeInternals;
+  const bi = m.bmtInternals;
+  const fsMod = m.omtFsMod;
+  const pathMod = m.agySubagentWatch.pathMod;
+  const capFn = oi.capCall.capFn;
+  const toolCap = oi.capCall.toolCap;
+  const textCap = oi.textCap;
+  const invokeName = bi.invokeName.invokeName;
+  const sizeCap = m.omtSizeCap;
+  const yw = m.brainHelper;
+
+  // Helpers are self-contained inside Oee methods so no extra top-level declarations are needed.
+  return (
+    `${o.name}=class{` +
+    `/* ${MARKER}:recursive-fold */` +
+    `constructor(${o.subArg},${o.childArg},${o.parentArg},${o.fileArg},${o.readArg},${o.rowArg},${o.tellsArg}=(_c,_p)=>_c["name"]==="send_message"&&_c["args"]["Recipient"]===_p?${o.trimFn}(_c["args"]["Message"]):null,_tree=null){` +
+    `this["sub"]=${o.subArg},this["child"]=${o.childArg},this["parent"]=${o.parentArg},this["readStep"]=${o.readArg},this["row"]=${o.rowArg},this["tells"]=${o.tellsArg},this["log"]=new ${o.gw}(${o.fileArg}),this["_tree"]=_tree` +
+    `}` +
+    `["log"];["calls"]=new Map;["sent"]=0;["told"]=null;["words"]=null;["spent"]={"input":0,"output":0,"cached":0};["outputSum"]=0;["contextPeak"]=0;["firstAt"]=null;["lastAt"]=null;` +
+    `["_pendingInvokes"]=new Map;["_children"]=[];["_childByConv"]=new Map;["_childSettledAt"]=0;["_childSettledStep"]=-1;["_ownText"]=null;["_ownTextIsLatest"]=false;` +
+    `["_pickFile"](_cid,_full){` +
+    `let _dir=${pathMod}["default"]["join"](${yw}(_cid,this["_tree"]["home"]),"logs"),_f=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_c=${pathMod}["default"]["join"](_dir,"transcript.jsonl");` +
+    `if(!_full)return _c;` +
+    `try{if(${fsMod}["default"]["existsSync"](_f)&&${fsMod}["default"]["statSync"](_f)["size"]<=12*1024*1024)return _f}catch{}` +
+    `return _c` +
+    `}` +
+    `["_settleChild"](_entry){` +
+    `let _f=_entry["fold"];if(_entry["closed"]||!_f)return false;` +
+    `if(_f["ended"]()){` +
+    `_entry["endedAt"]??=Date["now"]();` +
+    `if(_entry["sub"]["status"]!=="running"||_entry["heard"]<_f["sent"]&&Date["now"]()-_entry["endedAt"]<${bi.settleGrace})return false;` +
+    `_f["settle"]("done",_entry["report"]);` +
+    `this["_childSettledAt"]=Date["now"]();` +
+    `this["_childSettledStep"]=this["log"]["lastIndex"]()??-1;` +
+    `return true` +
+    `}` +
+    `_entry["endedAt"]=null;` +
+    `if(_entry["sub"]["status"]==="running")return false;` +
+    `_entry["sub"]["status"]="running",delete _entry["sub"]["report"];return true` +
+    `}` +
+    `["hasRunningDescendant"](){` +
+    `for(let _c of this["_children"]){if(_c["closed"])continue;if(_c["sub"]["status"]==="running"||_c["fold"]?.["hasRunningDescendant"]?.())return true}return false` +
+    `}` +
+    `["leaveRunningDescendant"](_emit){` +
+    `let _ids=[];` +
+    `for(let _c of this["_children"]){` +
+    `if(_c["fold"]?.["leaveRunningDescendant"])_ids["push"](..._c["fold"]["leaveRunningDescendant"](_emit));` +
+    `if(_c["sub"]["status"]==="running"){_ids["push"](_c["sub"]["id"]),_c["closed"]=true,_c["sub"]["status"]="done",_c["sub"]["report"]="(still running in the background)",delete _c["sub"]["text"],delete _c["sub"]["textIsLatest"],_emit?.(_c)}` +
+    `}return _ids` +
+    `}` +
+    `["collectHistorySubs"](){` +
+    `let _out=[];` +
+    `for(let _c of this["_children"]){_out["push"](_c["sub"]);if(_c["fold"]?.["collectHistorySubs"])_out["push"](..._c["fold"]["collectHistorySubs"]())}return _out` +
+    `}` +
+    `["read"](){` +
+    `let _steps=this["log"]["read"](),_changed=_steps["length"]>0;` +
+    `for(let _s of _steps)this["step"](_s);` +
+    `_steps["length"]&&this["stamp"]();` +
+    `if(this["_tree"]&&this["_children"]["length"]){` +
+    `let _isFull=!!this["_tree"]["full"];` +
+    `for(let _c of this["_children"]){` +
+    `let _cDirty=!!_c["dirty"];_c["dirty"]=false;` +
+    `if(_c["fold"]){` +
+    `if(_isFull){try{let _sz=${fsMod}["default"]["statSync"](_c["fold"]["log"]["file"])["size"];if(_sz<=Math["max"](${sizeCap},16*1024*1024))_c["fold"]["read"]()}catch{}_c["fold"]["settle"]("done",_c["report"]);_c["closed"]=true}` +
+    `else{if(_c["fold"]["read"]())_cDirty=true;if(this["_settleChild"](_c))_cDirty=true}` +
+    `}` +
+    `if(!_isFull&&_cDirty){_changed=true;this["_tree"]["emitChild"]?.(_c)}` +
+    `}` +
+    `if(!_isFull&&this["sub"]["status"]==="running"){` +
+    `let _running=this["_children"]["filter"](_k=>!_k["closed"]&&_k["sub"]["status"]==="running");` +
+    `if(_running["length"]&&this["log"]["answered"]()){` +
+    `let _act=_running[_running["length"]-1],_nm=(_act["sub"]["description"]||_act["sub"]["kind"]||"Worker")["replace"](/^(?:\u21B3\\s*)+/,""),_tl=_act["sub"]["tools"],_last=_tl["length"]?_tl[_tl["length"]-1]:null,` +
+    `_det=_act["sub"]["textIsLatest"]&&_act["sub"]["text"]?_act["sub"]["text"]:_last?(_last["summary"]||_last["name"]):null,` +
+    `_done=this["_children"]["filter"](_k=>_k["sub"]["status"]!=="running")["length"],_tot=this["_children"]["length"],` +
+    `_line=(_tot>1?"["+_done+"/"+_tot+"] ":"")+_nm+(_det?" \u00B7 "+_det:"")+(_tl["length"]?" ("+_tl["length"]+" calls)":"");` +
+    `let _cap=${capFn}(_line,${textCap});` +
+    `if(this["sub"]["text"]!==_cap||!this["sub"]["textIsLatest"]){this["sub"]["text"]=_cap,this["sub"]["textIsLatest"]=true,_changed=true}` +
+    `}else if(!_running["length"]&&this["_ownText"]&&this["sub"]["text"]!==this["_ownText"]){this["sub"]["text"]=this["_ownText"],this["sub"]["textIsLatest"]=this["_ownTextIsLatest"]}` +
+    `}` +
+    `}` +
+    `return _changed` +
+    `}` +
+    `["ended"](){` +
+    `if(!this["log"]["answered"]())return false;` +
+    `if(this["log"]["waiting"]())return false;` +
+    `if(this["_pendingInvokes"]["size"]>0)return false;` +
+    `if(this["_children"]["length"]>0){` +
+    `let _now=Date["now"]();` +
+    `for(let _c of this["_children"]){` +
+    `if(_c["closed"])continue;` +
+    `if(_c["sub"]["status"]==="running")return false;` +
+    `if(_c["fold"]&&!_c["fold"]["ended"]())return false;` +
+    `if(_c["fold"]&&_c["fold"]["sent"]>_c["heard"]&&_c["endedAt"]&&_now-_c["endedAt"]<${bi.settleGrace})return false;` +
+    `}` +
+    `if(this["_childSettledAt"]&&_now-this["_childSettledAt"]<${bi.settleGrace}&&(this["log"]["lastIndex"]()??-1)<=this["_childSettledStep"]&&this["sent"]===0)return false;` +
+    `}` +
+    `return true` +
+    `}` +
+    `["stamp"](){let _s=this["sub"];this["firstAt"]!=null&&this["lastAt"]!=null&&(_s["durationMs"]=this["lastAt"]-this["firstAt"]),(this["outputSum"]||this["contextPeak"])&&(_s["totalTokens"]=this["outputSum"]+this["contextPeak"])}` +
+    `["step"](_st){` +
+    `let _ts=${oi.tsFn}(_st);_ts!=null&&(this["firstAt"]??=_ts,this["lastAt"]=_ts);` +
+    `let _sub=this["sub"];` +
+    `if(_st["type"]==="PLANNER_RESPONSE"){` +
+    `typeof _st["model"]=="string"&&_st["model"]&&(_sub["model"]=_st["model"]);` +
+    `let _num=_v=>typeof _v=="number"&&Number["isFinite"](_v)&&_v>=0?_v:0;` +
+    `this["spent"]["input"]+=_num(_st["input_tokens"]),this["spent"]["output"]+=_num(_st["output_tokens"]),this["spent"]["cached"]+=_num(_st["cache_read_tokens"]),this["outputSum"]+=_num(_st["output_tokens"]),this["contextPeak"]=Math["max"](this["contextPeak"],_num(_st["input_tokens"])+_num(_st["cache_read_tokens"])+_num(_st["output_tokens"]));` +
+    `let _txt=${oi.unwrapFn}(_st["content"]??"",this["child"],_st["step_index"],this["readStep"])["trim"](),_calls=this["log"]["callsOf"](_st);` +
+    `for(let _cl of _calls){` +
+    `let _rw=this["row"](_cl),_ck=_cl["step"]+":"+_cl["index"];` +
+    `this["calls"]["set"](_ck,_sub["tools"]["length"]),_sub["tools"]["push"]({"id":this["child"]+":"+_ck,"name":_rw["name"],"summary":_rw["summary"],..._rw["input"]?{"input":${capFn}(_rw["input"],${toolCap})}:{}}),this["told"]=this["tells"](_cl,this["parent"])??this["told"];` +
+    `_cl["name"]===${invokeName}&&this["_pendingInvokes"]["set"](_ck,_cl)` +
+    `}` +
+    `_txt&&(this["words"]=_txt,this["_ownText"]=${capFn}(_txt,${textCap}),_sub["text"]=this["_ownText"]),(_txt||_calls["length"])&&(this["_ownTextIsLatest"]=!!_txt&&!_calls["length"],_sub["textIsLatest"]=this["_ownTextIsLatest"]);return` +
+    `}` +
+    `if(_st["type"]==="GENERIC"){` +
+    `let _cl=this["log"]["callOf"](_st),_ck=_cl?_cl["step"]+":"+_cl["index"]:null,_idx=_ck?this["calls"]["get"](_ck):void 0,_raw=${oi.unwrapFn}(_st["content"]??"",this["child"],_st["step_index"],this["readStep"]),_out=${oi.cleanOut}(_raw);` +
+    `_idx!=null&&_out&&(_sub["tools"][_idx]={..._sub["tools"][_idx],"result":${capFn}(_out,${toolCap})});` +
+    `_cl?.["name"]==="send_message"&&_cl["args"]["Recipient"]===this["parent"]&&${oi.sentRe}["test"](_out)&&this["sent"]++;` +
+    `if(_cl?.["name"]===${invokeName}){` +
+    `_ck&&this["_pendingInvokes"]["delete"](_ck);` +
+    `let _cid=_st["status"]==="ERROR"?null:${bi.extractChildFn}(_raw),_fail=_cid?null:_out||"invoke_subagent failed";` +
+    `if(this["_tree"]&&this["_tree"]["depth"]<this["_tree"]["maxDepth"]){` +
+    `let _sid=_cid?"agy-sub:"+_cid:"agy-sub-err:"+this["child"]+":"+_cl["step"]+":"+_cl["index"],_cs=${bi.makeSub}(_sid,_cl["args"]),_pfx="\u21B3 "["repeat"](this["_tree"]["depth"]);` +
+    `_cs["description"]=_pfx+(_cs["description"]||_cs["kind"]||"Subagent");` +
+    `!this["_tree"]["full"]&&(_cs["startedAt"]=_ts??Date["now"]());` +
+    `let _entry={"sub":_cs,"child":_cid,"key":_ck,"args":_cl["args"],"fold":null,"heard":0,"report":null,"endedAt":null,"closed":false,"dirty":true};` +
+    `this["_tree"]["register"]?.(_sid,{"child":_cid,"parent":this["child"],"root":this["_tree"]["rootConv"],"step":_cl["step"],"index":_cl["index"],"args":_cl["args"],"home":this["_tree"]["home"]});` +
+    `if(!_cid){_entry["closed"]=true,_cs["status"]="failed",_fail&&(_cs["report"]=${capFn}(_fail,${textCap})),this["_children"]["push"](_entry)}` +
+    `else if(!this["_tree"]["seen"]["has"](_cid)){` +
+    `this["_tree"]["seen"]["add"](_cid);` +
+    `let _cf=this["_pickFile"](_cid,!!this["_tree"]["full"]);` +
+    `_entry["fold"]=new ${o.name}(_cs,_cid,this["child"],_cf,this["readStep"],this["row"],void 0,{...this["_tree"],"depth":this["_tree"]["depth"]+1});` +
+    `this["_children"]["push"](_entry),this["_childByConv"]["set"](_cid,_entry)` +
+    `}` +
+    `}` +
+    `}` +
+    `if(_cl?.["name"]==="manage_subagents"&&_st["status"]!=="ERROR"){` +
+    `let _act=String(_cl["args"]["Action"]??"")["toLowerCase"](),_ids=_act==="kill"&&Array["isArray"](_cl["args"]["ConversationIds"])?_cl["args"]["ConversationIds"]["map"](String):null;` +
+    `if(_act==="kill"||_act==="kill_all"){for(let _c of this["_children"]){if(!_c["fold"]||_c["sub"]["status"]!=="running")continue;if(_act==="kill"&&(!_ids||!_ids["includes"](_c["fold"]["child"])))continue;_c["closed"]=true,_c["fold"]["leaveRunningDescendant"]?.(this["_tree"]?.["emitChild"]),_c["fold"]["settle"]("done",_c["report"]??_out),_c["dirty"]=true}}` +
+    `}` +
+    `return` +
+    `}` +
+    `if(_st["type"]==="SYSTEM_MESSAGE"&&this["_children"]["length"]){` +
+    `let _raw=_st["content"]??"";` +
+    `if(${bi.stopAllRe}["test"](_raw)){` +
+    `for(let _c of this["_children"])if(_c["sub"]["status"]==="running"){_c["closed"]=true,_c["fold"]?(_c["fold"]["leaveRunningDescendant"]?.(this["_tree"]?.["emitChild"]),_c["fold"]["settle"]("done",_c["report"])):_c["sub"]["status"]="done",_c["dirty"]=true}return` +
+    `}` +
+    `for(let _msg of ${bi.parseMsgsFn}(${oi.unwrapFn}(_raw,this["child"],_st["step_index"],this["readStep"]))){` +
+    `let _c=this["_childByConv"]["get"](_msg["from"]);_c&&(_c["heard"]++,_msg["text"]&&(_c["report"]=_msg["text"]),_c["dirty"]=true)` +
+    `}` +
+    `}` +
+    `}` +
+    `["settle"](_st,_rep){let _s=this["sub"];_s["status"]=_st;let _d=_rep??this["told"]??this["words"];_d&&(_s["report"]=${capFn}(_d,${textCap})),delete _s["text"],delete _s["textIsLatest"]}` +
+    `}`
+  );
+}
+
+function buildBmtReplacement(m) {
+  const b = m.agySubagentWatch;
+  const o = m.agySubagentFold;
+  const oi = m.oeeInternals;
+  const bi = m.bmtInternals;
+  const capFn = oi.capCall.capFn;
+  const textCap = oi.textCap;
+  const invokeName = bi.invokeName.invokeName;
+  const keyFn = bi.invokeName.keyFn;
+
+  return (
+    `${b.name}=class{` +
+    `/* ${MARKER}:boost-watch */` +
+    `constructor(${b.opts}){this["opts"]=${b.opts},this["parentLog"]=new ${b.gw}(${b.pathMod}["default"]["join"](${b.opts}["brain"],"logs","transcript.jsonl")),this["parentLog"]["skipToEnd"]()}` +
+    `["parentLog"];["subs"]=[];["byCall"]=new Map;["candidates"]=[];["asked"]=new Map;["answered"]=new Map;["timer"]=null;` +
+    `["_reg"](_id,_meta){let _r=globalThis.__mirasimAgySubRegistry||(globalThis.__mirasimAgySubRegistry=new Map);_r["delete"](_id),_r["set"](_id,_meta);if(_r["size"]>500)_r["delete"](_r["keys"]()["next"]()["value"])}` +
+    `["_looseMatch"](_candArgs,_callArgs){` +
+    `if(${bi.argsMatchFn}(_candArgs,_callArgs))return true;` +
+    `let _r1=typeof _candArgs?.["Role"]=="string"?_candArgs["Role"]["trim"]():"",_r2=typeof _callArgs?.["Role"]=="string"?_callArgs["Role"]["trim"]():"";` +
+    `let _t1=typeof _candArgs?.["TypeName"]=="string"?_candArgs["TypeName"]["trim"]():"",_t2=typeof _callArgs?.["TypeName"]=="string"?_callArgs["TypeName"]["trim"]():"";` +
+    `if(_r1&&_r2&&_r1===_r2&&(!_t1||!_t2||_t1===_t2))return true;` +
+    `return false` +
+    `}` +
+    `["onWire"](_id,_args){this["subs"]["some"](_s=>_s["sub"]["id"]===_id)||(this["candidates"]["push"]({"id":_id,"args":_args??{},"at":Date["now"]()}),this["arm"](),this["poll"]())}` +
+    `["onWireUpdate"](_id,_args){let _c=this["candidates"]["find"](_x=>_x["id"]===_id);if(_c&&_args&&typeof _args=="object"){_c["args"]={..._c["args"],..._args};this["poll"]()}}` +
+    `["onHeld"](_id,_call){let _k=${keyFn}(_call);this["byCall"]["has"](_k)||(this["asked"]["delete"](_k),this["start"](_id,_call["args"],_k),this["arm"]())}` +
+    `["poll"](){let _moved=false,_dirty=new Set;try{for(let _st of this["parentLog"]["read"]())_moved=true,this["parentStep"](_st,_dirty);for(let _s of this["subs"])_s["fold"]?.["read"]()&&(_moved=true,_dirty["add"](_s))}catch{}for(let _s of this["subs"])this["settle"](_s)&&_dirty["add"](_s);for(let _s of _dirty)this["emitSub"](_s);return _moved}` +
+    `["alive"](){let _now=Date["now"]();return this["subs"]["some"](_s=>_s["sub"]["status"]==="running"||_s["fold"]?.["hasRunningDescendant"]?.())||this["candidates"]["some"](_c=>_now-_c["at"]<${bi.pendingGrace})}` +
+    `["leaveRunning"](){this["stop"]();let _ids=[];for(let _s of this["subs"]){if(_s["fold"]?.["leaveRunningDescendant"])_ids["push"](..._s["fold"]["leaveRunningDescendant"](_c=>this["emitSub"](_c)));_s["sub"]["status"]==="running"&&(_ids["push"](_s["sub"]["id"]),_s["sub"]["status"]="done",_s["sub"]["report"]="(still running in the background)",delete _s["sub"]["text"],delete _s["sub"]["textIsLatest"],this["emitSub"](_s))}return _ids}` +
+    `["stop"](){this["timer"]&&clearInterval(this["timer"]),this["timer"]=null}` +
+    `["arm"](){this["timer"]||(this["timer"]=setInterval(()=>this["poll"](),${bi.pollInterval}),this["timer"]["unref"]?.())}` +
+    `["start"](_id,_args,_key){let _d={"sub":{...${bi.makeSub}(_id,_args),"startedAt":Date["now"]()},"key":_key,"args":_args,"fold":null,"heard":0,"report":null,"endedAt":null,"closed":false};this["subs"]["push"](_d),this["byCall"]["set"](_key,_d);let _ans=this["answered"]["get"](_key);return this["answered"]["delete"](_key),_ans&&this["bind"](_d,_ans["child"],_ans["failure"]),this["emitSub"](_d),_d}` +
+    `["bind"](_entry,_child,_fail){` +
+    `if(!_child){_entry["closed"]=true,_entry["sub"]["status"]="failed",_fail&&(_entry["sub"]["report"]=${capFn}(_fail,${textCap}));return}` +
+    `let _parts=String(_entry["key"]||"")["split"](":"),_st=Number(_parts[0]),_ix=Number(_parts[1]);` +
+    `this["_reg"](_entry["sub"]["id"],{"child":_child,"parent":this["opts"]["parent"],"root":this["opts"]["parent"],"step":Number["isInteger"](_st)?_st:null,"index":Number["isInteger"](_ix)?_ix:null,"args":_entry["args"],"home":this["opts"]["home"]});` +
+    `let _seen=new Set([this["opts"]["parent"],_child]);` +
+    `_entry["fold"]=new ${o.name}(_entry["sub"],_child,this["opts"]["parent"],${bi.childPathFn}(_child,this["opts"]["home"],false),this["opts"]["readStep"],this["opts"]["row"],void 0,{"home":this["opts"]["home"],"depth":1,"maxDepth":4,"full":false,"seen":_seen,"rootConv":this["opts"]["parent"],"emitChild":_c=>this["emitSub"](_c),"register":(_sid,_meta)=>this["_reg"](_sid,_meta)})` +
+    `}` +
+    `["parentStep"](_st,_dirty){` +
+    `let _content=_st["content"]??"";` +
+    `if(_st["type"]==="PLANNER_RESPONSE"){` +
+    `for(let _cl of this["parentLog"]["callsOf"](_st)){if(_cl["name"]!==${invokeName})continue;let _k=${keyFn}(_cl);if(this["byCall"]["has"](_k))continue;let _hi=this["candidates"]["findIndex"](_c=>this["_looseMatch"](_c["args"],_cl["args"]));if(_hi<0){this["asked"]["set"](_k,_cl);continue}let[_m]=this["candidates"]["splice"](_hi,1);this["start"](_m["id"],Object["keys"](_m["args"]||{})["length"]?_m["args"]:_cl["args"],_k)}` +
+    `for(let[_k,_cl]of this["asked"]){let _hi=this["candidates"]["findIndex"](_c=>this["_looseMatch"](_c["args"],_cl["args"]));if(_hi<0)continue;let[_m]=this["candidates"]["splice"](_hi,1);this["asked"]["delete"](_k),this["start"](_m["id"],Object["keys"](_m["args"]||{})["length"]?_m["args"]:_cl["args"],_k)}return` +
+    `}` +
+    `if(_st["type"]==="GENERIC"){` +
+    `let _cl=this["parentLog"]["callOf"](_st);if(!_cl)return;` +
+    `if(_cl["name"]===${invokeName}){` +
+    `let _cid=${bi.extractChildFn}(_content),_fail=_cid?null:${oi.cleanOut}(_content)||"invoke_subagent failed",_k=${keyFn}(_cl),_w=this["byCall"]["get"](_k);` +
+    `if(!_w){` +
+    `let _ask=this["asked"]["get"](_k);` +
+    `if(_ask){` +
+    `let _ei=this["candidates"]["findIndex"](_c=>!Object["keys"](_c["args"]||{})["length"]);` +
+    `let _wid=_ei>=0?this["candidates"]["splice"](_ei,1)[0]["id"]:"agy-held-"+_ask["step"]+"-"+_ask["index"];` +
+    `this["asked"]["delete"](_k);_w=this["start"](_wid,_ask["args"],_k)` +
+    `}else{this["answered"]["set"](_k,{"child":_cid,"failure":_fail});return}` +
+    `}` +
+    `this["bind"](_w,_cid,_fail),_dirty["add"](_w);return` +
+    `}` +
+    `if(_cl["name"]==="manage_subagents"&&_st["status"]!=="ERROR"){` +
+    `let _act=String(_cl["args"]["Action"]??"")["toLowerCase"](),_ids=_act==="kill"&&Array["isArray"](_cl["args"]["ConversationIds"])?_cl["args"]["ConversationIds"]["map"](String):null;` +
+    `if(_act==="kill"||_act==="kill_all"){for(let _s of this["subs"]){if(!_s["fold"]||_s["sub"]["status"]!=="running")continue;if(_act==="kill"&&(!_ids||!_ids["includes"](_s["fold"]["child"])))continue;_s["closed"]=true,_s["fold"]["leaveRunningDescendant"]?.(_c=>this["emitSub"](_c)),_s["fold"]["settle"]("done",_s["report"]??${oi.cleanOut}(_content)),_dirty["add"](_s)}}` +
+    `}return` +
+    `}` +
+    `if(_st["type"]==="SYSTEM_MESSAGE"){` +
+    `if(${bi.stopAllRe}["test"](_content)){for(let _s of this["subs"])_s["sub"]["status"]==="running"&&(_s["closed"]=true,_s["fold"]?(_s["fold"]["leaveRunningDescendant"]?.(_c=>this["emitSub"](_c)),_s["fold"]["settle"]("done",_s["report"])):_s["sub"]["status"]="done",_dirty["add"](_s));return}` +
+    `for(let _m of ${bi.parseMsgsFn}(${oi.unwrapFn}(_content,this["opts"]["parent"],_st["step_index"],this["opts"]["readStep"]))){let _s=this["subs"]["find"](_x=>_x["fold"]?.["child"]===_m["from"]);_s&&(_s["heard"]++,_m["text"]&&(_s["report"]=_m["text"]),_dirty["add"](_s))}` +
+    `}` +
+    `}` +
+    `["settle"](_entry){let _f=_entry["fold"];return _entry["closed"]||!_f?false:_f["ended"]()?(_entry["endedAt"]??=Date["now"](),_entry["sub"]["status"]!=="running"||_entry["heard"]<_f["sent"]&&Date["now"]()-_entry["endedAt"]<${bi.settleGrace}?false:(_f["settle"]("done",_entry["report"]),true)):(_entry["endedAt"]=null,_entry["sub"]["status"]==="running"?false:(_entry["sub"]["status"]="running",delete _entry["sub"]["report"],true))}` +
+    `["emitSub"](_entry){this["opts"]["emit"]({"type":"subagent","subagent":{..._entry["sub"],"tools":[..._entry["sub"]["tools"]]}})}` +
+    `}`
+  );
+}
+
+function buildJ7rReplacement(m) {
+  const j = m.agySubagentHistory;
+  const o = m.agySubagentFold;
+  const oi = m.oeeInternals;
+  const bi = m.bmtInternals;
+  const fsMod = m.omtFsMod;
+  const pathMod = m.agySubagentWatch.pathMod;
+  const sizeCap = m.omtSizeCap;
+  const yw = m.brainHelper;
+
+  return (
+    `function ${j.name}(${j.id},${j.args},${j.child},${j.parent},${j.home},${j.failMsg},${j.readStep},${j.row}){` +
+    `/* ${MARKER}:recursive-history */` +
+    `let ${j.subObj}=${bi.makeSub}(${j.id},${j.args});` +
+    `if(!${j.child})return ${j.subObj}["status"]="failed",${j.failMsg}&&(${j.subObj}["report"]=${oi.capCall.capFn}(${j.failMsg},${oi.textCap})),${j.subObj};` +
+    `let _dir=${pathMod}["default"]["join"](${yw}(${j.child},${j.home}),"logs"),_full=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_cmp=${pathMod}["default"]["join"](_dir,"transcript.jsonl"),_pick=_cmp;` +
+    `try{if(${fsMod}["default"]["existsSync"](_full)&&${fsMod}["default"]["statSync"](_full)["size"]<=12*1024*1024)_pick=_full}catch{}` +
+    `let _seen=new Set([${j.parent},${j.child}]),_fold=new ${o.name}(${j.subObj},${j.child},${j.parent},_pick,${j.readStep},${j.row},void 0,{"home":${j.home},"depth":1,"maxDepth":4,"full":true,"seen":_seen,"rootConv":${j.parent}});` +
+    `try{${fsMod}["default"]["statSync"](_pick)["size"]<=Math["max"](${sizeCap},16*1024*1024)&&_fold["read"]()}catch{}` +
+    `_fold["settle"]("done",${j.failMsg});` +
+    `let _kids=_fold["collectHistorySubs"]();` +
+    `_kids["length"]&&Object["defineProperty"](${j.subObj},"__mirasimChildren",{"value":_kids,"enumerable":false});` +
+    `return ${j.subObj}}`
+  );
+}
+
+function buildMxlCallReplacement(m) {
+  const c = m.mxlCall;
+  const target = `${c.gkFn}(${c.draftVar},${c.subVar})`;
+  const replacement = `${c.gkFn}(${c.draftVar},${c.subVar}),${c.subVar}?.["__mirasimChildren"]&&${c.subVar}["__mirasimChildren"]["forEach"](_mc=>${c.gkFn}(${c.draftVar},_mc))`;
+  return replaceOnce(c.match, target, replacement, 'Emit recursive Antigravity history child subagents');
+}
+
+function buildAgySubResolverCode(m, rootVar, idVar, homeVar) {
+  const fsMod = m.omtFsMod;
+  const pathMod = m.agySubagentWatch.pathMod;
+  const yw = m.brainHelper;
+  const gw = m.agySubagentFold.gw;
+  const invokeName = m.bmtInternals.invokeName.invokeName;
+  const extractChildFn = m.bmtInternals.extractChildFn;
+
+  // Inline IIFE returning { child, parent, step, index, args } or null, strictly verifying descendant containment.
+  return (
+    `((_root,_id,_home)=>{` +
+    `if(!_root||!_id||typeof _root!=="string"||typeof _id!=="string")return null;` +
+    `let _safe=/^[A-Za-z0-9][A-Za-z0-9-]*$/;` +
+    `if(!_safe["test"](_root))return null;` +
+    `${m.omtInit}();` +
+    `let _reg=globalThis.__mirasimAgySubRegistry?.["get"](_id)??null;` +
+    `if(_reg&&_reg["root"]===_root&&_reg["child"]&&_safe["test"](_reg["child"]))return _reg;` +
+    `let _wantCid=_id["startsWith"]("agy-sub:")?_id["slice"](8):_safe["test"](_id)?_id:null;` +
+    `let _stepM=/^agy-(?:held-)?(\\d+)-(\\d+)$/["exec"](_id);` +
+    `if(_stepM){` +
+    `let _st=Number(_stepM[1]),_ix=Number(_stepM[2]),_dir=${pathMod}["default"]["join"](${yw}(_root,_home),"logs");` +
+    `let _pf=${fsMod}["default"]["existsSync"](${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"))?${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"):${pathMod}["default"]["join"](_dir,"transcript.jsonl");` +
+    `try{let _sz=${fsMod}["default"]["statSync"](_pf)["size"];if(_sz>16*1024*1024)_pf=${pathMod}["default"]["join"](_dir,"transcript.jsonl")}catch{}` +
+    `let _lg=new ${gw}(_pf),_rows=_lg["read"](),_ask=null;` +
+    `for(let _r of _rows){` +
+    `if(!_ask&&_r["type"]==="PLANNER_RESPONSE"&&_r["step_index"]===_st){let _c=_lg["callsOf"](_r)[_ix];if(_c?.["name"]===${invokeName})_ask=_c}` +
+    `else if(_ask&&_r["type"]==="GENERIC"&&_lg["callOf"](_r)===_ask){let _cid=_r["status"]==="ERROR"?null:${extractChildFn}(_r["content"]??"");return _cid&&_safe["test"](_cid)?{"child":_cid,"parent":_root,"root":_root,"step":_st,"index":_ix,"args":_ask["args"]}:null}` +
+    `}return null}` +
+    `if(!_wantCid||!_safe["test"](_wantCid)||_wantCid===_root)return null;` +
+    `let _vis=new Set([_root]),_q=[{"conv":_root,"depth":0}];` +
+    `while(_q["length"]&&_vis["size"]<200){` +
+    `let _cur=_q["shift"]();if(_cur["depth"]>=4)continue;` +
+    `let _sd=${pathMod}["default"]["join"](${yw}(_cur["conv"],_home),"subagents");` +
+    `try{for(let _f of ${fsMod}["default"]["readdirSync"](_sd)){` +
+    `if(!_f["endsWith"](".json"))continue;let _cid=_f["slice"](0,-5);if(!_safe["test"](_cid))continue;` +
+    `let _meta=null;try{_meta=JSON["parse"](${fsMod}["default"]["readFileSync"](${pathMod}["default"]["join"](_sd,_f),"utf8"))}catch{}` +
+    `if(_cid===_wantCid)return{"child":_cid,"parent":_cur["conv"],"root":_root,"step":typeof _meta?.["spawnStepIndex"]=="number"?_meta["spawnStepIndex"]:null,"index":null,"args":null};` +
+    `if(!_vis["has"](_cid)){_vis["add"](_cid),_q["push"]({"conv":_cid,"depth":_cur["depth"]+1})}` +
+    `}}catch{}` +
+    `}` +
+    `return null` +
+    `})(${rootVar},${idVar},${homeVar})`
+  );
+}
+
+function buildReadersReplacement(m) {
+  const r = m.hostSubagentReaders;
+  const fsMod = m.omtFsMod;
+  const pathMod = m.agySubagentWatch.pathMod;
+  const yw = m.brainHelper;
+  const o = m.agySubagentFold;
+  const oi = m.oeeInternals;
+  const bi = m.bmtInternals;
+  const gw = o.gw;
+  const smt = m.sqliteStepFactory;
+  const eni = m.mxlCall.rowVar;
+
+  const trailResolve = buildAgySubResolverCode(m, '_nid', r.a1, `${r.osMod}["default"]["homedir"]()`);
+  const reportResolve = buildAgySubResolverCode(m, '_nid', r.c2, `${r.osMod}["default"]["homedir"]()`);
+
+  const agyTrailBranch =
+    `if(${r.ag1}==="antigravity"){` +
+    `${m.pniInit}();let _nid=await this["nativeIdForSession"](${r.s1}),_hm=${r.osMod}["default"]["homedir"](),_res=${trailResolve};` +
+    `if(!_res?.["child"])return null;` +
+    `let _dir=${pathMod}["default"]["join"](${yw}(_res["child"],_hm),"logs"),_f=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_c=${pathMod}["default"]["join"](_dir,"transcript.jsonl"),_pick=_c;` +
+    `try{if(${fsMod}["default"]["existsSync"](_f)&&${fsMod}["default"]["statSync"](_f)["size"]<=12*1024*1024)_pick=_f}catch{}` +
+    `let _sub=${bi.makeSub}(${r.a1},_res["args"]??{}),_fold=new ${o.name}(_sub,_res["child"],_res["parent"]??_nid,_pick,${smt}(_hm),${eni});` +
+    `try{if(${fsMod}["default"]["statSync"](_pick)["size"]<=16*1024*1024)_fold["read"]()}catch{}` +
+    `return _sub["tools"]["length"]?_sub["tools"]:null}` ;
+
+  const agyReportBranch =
+    `if(${r.ag2}==="antigravity"){` +
+    `${m.omtInit}();let _nid=await this["nativeIdForSession"](${r.s2}),_hm=${r.osMod}["default"]["homedir"](),_res=${reportResolve};` +
+    `if(!_res?.["child"])return null;` +
+    `let _cap=128*1024,_trim=_v=>typeof _v=="string"&&_v["trim"]()?(_v["trim"]()["length"]<=_cap?_v["trim"]():_v["trim"]()["slice"](0,_cap)["trimEnd"]()+"\\n\\u2026 (truncated)"):null;` +
+    `if(_res["parent"]){` +
+    `let _md=${pathMod}["default"]["join"](${yw}(_res["parent"],_hm),"messages"),_best=null,_bestTs="";` +
+    `try{for(let _f of ${fsMod}["default"]["readdirSync"](_md)){` +
+    `if(!_f["endsWith"](".json")||_f==="read.json")continue;` +
+    `try{let _m=JSON["parse"](${fsMod}["default"]["readFileSync"](${pathMod}["default"]["join"](_md,_f),"utf8"));` +
+    `if(_m?.["sender"]===_res["child"]&&typeof _m["content"]=="string"&&_m["content"]["trim"]()){` +
+    `let _ts=String(_m["timestamp"]??"");if(_best===null||_ts>=_bestTs){_best=_m["content"],_bestTs=_ts}` +
+    `}}catch{}}}catch{}` +
+    `if(_best)return _trim(_best);` +
+    `}` +
+    `let _dir=${pathMod}["default"]["join"](${yw}(_res["child"],_hm),"logs"),_f=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_c=${pathMod}["default"]["join"](_dir,"transcript.jsonl"),_pick=_c;` +
+    `try{if(${fsMod}["default"]["existsSync"](_f)&&${fsMod}["default"]["statSync"](_f)["size"]<=12*1024*1024)_pick=_f}catch{}` +
+    `let _lg=new ${gw}(_pick),_rs=${smt}(_hm),_told=null,_words=null;` +
+    `try{if(${fsMod}["default"]["statSync"](_pick)["size"]<=16*1024*1024){for(let _st of _lg["read"]()){` +
+    `if(_st["type"]!=="PLANNER_RESPONSE")continue;` +
+    `for(let _cl of _lg["callsOf"](_st)){if(_cl["name"]==="send_message"&&(!_res["parent"]||_cl["args"]["Recipient"]===_res["parent"])&&typeof _cl["args"]["Message"]=="string"&&_cl["args"]["Message"]["trim"]())_told=_cl["args"]["Message"]}` +
+    `let _tx=${oi.unwrapFn}(_st["content"]??"",_res["child"],_st["step_index"],_rs)["trim"]();_tx&&(_words=_tx)` +
+    `}}}catch{}` +
+    `return _trim(_told??_words)}` ;
+
+  return (
+    `async["readSubAgentTrail"](${r.s1},${r.a1}){/* ${MARKER}:subagent-readers */let{agent:${r.ag1}}=${r.parseKey}(${r.s1});${agyTrailBranch}return ${r.ag1}!=="claude"?null:${r.claudeTrail}(await this["nativeWorkdirForSession"](${r.s1}),await this["nativeIdForSession"](${r.s1}),${r.a1})}` +
+    `async["readSubAgentReport"](${r.s2},${r.c2}){let{agent:${r.ag2}}=${r.parseKey}(${r.s2});${agyReportBranch}return ${r.ag2}!=="claude"?null:${r.claudeReport}(await this["nativeIdForSession"](${r.s2}),await this["nativeWorkdirForSession"](${r.s2}),${r.osMod}["default"]["homedir"](),${r.c2})}`
+  );
+}
+
+function buildLyiReplacement(m) {
+  const l = m.agyToolDetailReader;
+  const fsMod = m.omtFsMod;
+  const pathMod = m.agySubagentWatch.pathMod;
+  const yw = m.brainHelper;
+  const gw = m.agySubagentFold.gw;
+  const invokeName = m.bmtInternals.invokeName.invokeName;
+  const dropKeys = m.lyiDropKeys;
+  const resolveExpr = buildAgySubResolverCode(m, l.conv, l.callId, l.home);
+
+  // Build helper that resolves full brief for any Antigravity subagent (L1 history, L1 live wire ID, or L2/L3 agy-sub:*)
+  // and normalizes Prompt -> prompt so frontend I$e (E$e) renders the full untruncated Brief!
+  const subDetailHelper =
+    `let _mirasimSubDetail=(_base)=>{` +
+    `let _res=${resolveExpr};` +
+    `if(!_res)return _base;` +
+    `let _args=_res["args"]&&typeof _res["args"]=="object"?{..._res["args"]}:{};` +
+    `if(_base?.["input"]){try{let _p=JSON["parse"](_base["input"]);if(_p&&typeof _p=="object")_args={..._p,..._args}}catch{}}` +
+    `let _prompt=typeof _args["prompt"]=="string"&&_args["prompt"]["trim"]()?_args["prompt"]:typeof _args["Prompt"]=="string"&&_args["Prompt"]["trim"]()?_args["Prompt"]:null;` +
+    `if((!_prompt||/\\n<truncated \\d+ bytes>\\n/["test"](_prompt))&&_res["child"]){` +
+    `let _md=${pathMod}["default"]["join"](${yw}(_res["child"],${l.home}),"messages"),_first=null,_firstTs=null;` +
+    `try{for(let _f of ${fsMod}["default"]["readdirSync"](_md)){` +
+    `if(!_f["endsWith"](".json")||_f==="read.json")continue;` +
+    `try{let _msg=JSON["parse"](${fsMod}["default"]["readFileSync"](${pathMod}["default"]["join"](_md,_f),"utf8"));` +
+    `if((!_res["parent"]||_msg?.["sender"]===_res["parent"])&&typeof _msg?.["content"]=="string"&&_msg["content"]["trim"]()){` +
+    `let _ts=String(_msg["timestamp"]??"");if(_first===null||_ts<_firstTs){_first=_msg["content"],_firstTs=_ts}` +
+    `}}catch{}}}catch{}` +
+    `if(_first)_prompt=_first;` +
+    `}` +
+    `if(!_prompt&&_res["parent"]&&typeof _res["step"]=="number"){` +
+    `let _dir=${pathMod}["default"]["join"](${yw}(_res["parent"],${l.home}),"logs"),_pf=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl");` +
+    `if(!${fsMod}["default"]["existsSync"](_pf))_pf=${pathMod}["default"]["join"](_dir,"transcript.jsonl");` +
+    `try{if(${fsMod}["default"]["statSync"](_pf)["size"]<=16*1024*1024){let _lg=new ${gw}(_pf);for(let _r of _lg["read"]()){if(_r["type"]==="PLANNER_RESPONSE"&&_r["step_index"]===_res["step"]){let _cs=_lg["callsOf"](_r),_cl=_res["index"]!=null?_cs[_res["index"]]:_cs["find"](_x=>_x["name"]===${invokeName});if(_cl?.["args"]){_args={..._cl["args"],..._args};if(typeof _cl["args"]["Prompt"]=="string"&&_cl["args"]["Prompt"]["trim"]())_prompt=_cl["args"]["Prompt"]}}}}}catch{}` +
+    `}` +
+    `if(_prompt)_args["prompt"]=_prompt;` +
+    `let _clean=Object["fromEntries"](Object["entries"](_args)["filter"](([_k])=>!${dropKeys}["has"](_k)));` +
+    `return Object["keys"](_clean)["length"]?{"input":JSON["stringify"](_clean,null,2),"result":_base?.["result"]??null}:_base` +
+    `};`;
+
+  const matchAnchor = `if(${l.m})return ${l.ldcFn}(${l.conv},Number(${l.m}[1]),Number(${l.m}[2]),${l.home});`;
+  let updated = replaceOnce(
+    l.body,
+    matchAnchor,
+    `/* ${MARKER}:tool-detail */${subDetailHelper}if(${l.m})return _mirasimSubDetail(${l.ldcFn}(${l.conv},Number(${l.m}[1]),Number(${l.m}[2]),${l.home}));`,
+    'Normalize and enrich Antigravity step-id subagent briefs in Lyi'
+  );
+  const emptyReturn = `return ${m.lyiEmpty};`;
+  const idx = updated.indexOf(emptyReturn);
+  if (idx < 0) fail('antigravity-boost-structure-mismatch', 'Lyi fallback return anchor missing');
+  updated = updated.slice(0, idx) + `return _mirasimSubDetail(${m.lyiEmpty});` + updated.slice(idx + emptyReturn.length);
+  return updated;
+}
+
+function patchAntigravityBoostBackend(source) {
+  const detected = detectAntigravityBoostBackend(source);
+  if (!detected.supported) {
+    return { source, changes: [], evidence: detected.evidence, metadata: null };
+  }
+  const m = detected.metadata;
+  const edits = [
+    [m.agyCommandsTable.body, buildCommandsReplacement(m), 'Expose native Antigravity slash commands (/boost, /goal, /plan, /grill-me, /teamwork, /schedule, /browser, /learn)'],
+    [m.hostGetCommands.body, buildGetCommandsReplacement(m), 'Merge live ACP available_commands_update commands into Antigravity getCommands'],
+    [m.agyNotification.body, buildOnNotificationReplacement(m), 'Capture ACP available_commands_update and late invoke_subagent rawInput updates'],
+    [m.agyActivityProbe.body, buildActivityProbeReplacement(m), 'Check Antigravity subagent and task activity recursively across nested workers'],
+    [m.agySubagentFold.body, buildOeeReplacement(m), 'Track nested L2/L3 Antigravity subagents and prevent premature done state while waiting on children or background tasks'],
+    [m.agySubagentWatch.body, buildBmtReplacement(m), 'Wire recursive /boost subagent monitoring, loose arg matching, and full-tree cleanup'],
+    [m.agySubagentHistory.body, buildJ7rReplacement(m), 'Load nested /boost subagent trees in history with >4MB transcript fallback'],
+    [m.mxlCall.match, buildMxlCallReplacement(m), 'Emit nested /boost child subagent cards in Antigravity conversation history'],
+    [m.hostSubagentReaders.body, buildReadersReplacement(m), 'Enable lazy full report and tool trail loading for Antigravity subagents'],
+    [m.agyToolDetailReader.body, buildLyiReplacement(m), 'Enable full untruncated Brief loading for L1 and nested Antigravity subagents'],
+  ];
+  for (const [before, after, label] of edits) {
+    source = replaceOnce(source, before, after, label);
+  }
+  return {
+    source,
+    changes: edits.map(e => e[2]),
+    evidence: detected.evidence,
+    metadata: m,
+  };
+}
+
+module.exports = {
+  MARKER,
+  ANTIGRAVITY_BUILTIN_COMMANDS,
+  TRUSTED,
+  balancedJsEnd,
+  structuralFingerprintRegexSafe,
+  detectAntigravityBoostBackend,
+  patchAntigravityBoostBackend,
+};

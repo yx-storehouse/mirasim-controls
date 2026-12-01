@@ -2,7 +2,7 @@
 
 固定使用同一套 BAT。每次运行先检查本仓库 `main` 分支，下载并校验最新补丁脚本，再安装或执行所选操作，无须为日常补丁更新重新下载压缩包。
 
-仓库：<https://github.com/yx-storehouse/mirasim-controls>，当前为私有仓库。补丁提供 Codex 速度选择、Claude Fast 开关和 Claude Ultracode 开关。
+仓库：<https://github.com/yx-storehouse/mirasim-controls>，当前为私有仓库。补丁提供 Codex 速度选择、Claude Fast 开关、Claude Ultracode 开关，以及 Antigravity `/boost` 斜杠命令与多级子代理进度增强。
 
 ## 一次准备，以后直接双击
 
@@ -46,13 +46,14 @@
 
 不要编辑缓存中的运行快照。维护代码应修改仓库中的 `runtime/`，更新清单并推送。缓存被修改时，校验会拒绝执行。
 
-## 三项控制与兼容性
+## 控制项与兼容性
 
 - **Codex 速度**：跟随配置、标准、Fast、Ultrafast；独立于推理强度。
 - **Claude Fast**：明确开启或关闭 Fast；未显式选择前保持原生设置继承。
 - **Claude Ultracode**：独立启用原生 Ultracode 编排行为，同时保留所选推理强度；关闭开关不强制抹除其他原生来源的模式设置。
+- **Antigravity `/boost` 与多级子代理增强（4.6.0 新增）**：补全 `/boost`、`/goal`、`/plan`、`/grill-me`、`/teamwork`、`/schedule`、`/browser`、`/learn` 快捷提示与实时 ACP `available_commands_update` 合并；递归追踪 L1 -> L2/L3 嵌套子代理卡片并修复 L1 等待子代理或后台任务时提前误标 `done` 及 10 分钟静默超时问题；支持展开查看 Antigravity 子代理的完整 Brief、轨迹与完整报告。[4.6.0 Antigravity `/boost` 说明](docs/antigravity-boost-4.6.0.md)
 
-**Mirasim 0.0.854 / 0.0.856（ABI 255）使用补丁 4.5.5。** 该版本新增模型粒度 Codex 速度适配（兼容自定义提供方与直连原生菜单）、适配 Claude 设置/目录及内置长上下文回退更新，并支持分片前端 `ResizeObserver reprobe()` 密度重测与 0.0.856 悬停高亮 `Select`。完成 Mirasim 更新后，从托盘退出并双击原来的 `01-安装或修复.bat`。[0.0.854 / 0.0.856 适配说明](docs/compatibility-0.0.856.md)
+**Mirasim 0.0.854 / 0.0.856（ABI 255）当前使用补丁 4.6.0。** 已装过 4.5.5 的机器双击原来的 `01-安装或修复.bat` 会自动识别为可升级并从原件备份无损重装；完成 Mirasim 更新后，从托盘退出并运行即可。[0.0.854 / 0.0.856 基础适配说明](docs/compatibility-0.0.856.md) · [4.6.0 `/boost` 增强说明](docs/antigravity-boost-4.6.0.md)
 
 此前已适配的版本包括 0.0.824（ABI 227）、0.0.827（ABI 231）、0.0.828（ABI 233）、0.0.830（ABI 234）、0.0.840（ABI 243）和 0.0.842（ABI 245）。[0.0.842](docs/compatibility-0.0.842.md) · [0.0.840 输入栏](docs/compatibility-0.0.840.md) · [0.0.830 中转设置](docs/compatibility-0.0.830.md) · [0.0.828 安装包](docs/compatibility-0.0.828.md) · [Claude Fast 认证修复](docs/claude-fast-auth-4.5.1.md) · [0.0.824](docs/compatibility-0.0.824.md) · [0.0.827](docs/compatibility-0.0.827.md)
 
@@ -68,7 +69,7 @@
 node scripts/update-runtime.cjs "C:\path\to\adapted-controls"
 ```
 
-导入仅接受17个运行文件，保留运行时编码，并让兼容报告输出到固定缓存目录。真实应用原包、版本样本、账户资料与运行备份不属于发布文件。
+导入仅接受明确登记的18个运行文件，保留运行时编码，并让兼容报告输出到固定缓存目录。真实应用原包、版本样本、账户资料与运行备份不属于发布文件。
 
 发布前：
 

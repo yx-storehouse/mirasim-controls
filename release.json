@@ -1,18 +1,22 @@
 {
   "schemaVersion": 1,
-  "version": "4.5.5",
+  "version": "4.6.0",
   "files": [
+    {
+      "path": "runtime/antigravity-boost-backend.cjs",
+      "sha256": "e4202dd231eba5dff59bd0b6373e91872139f595b4f553e49692388a02757fb4"
+    },
     {
       "path": "runtime/asar.cjs",
       "sha256": "daf1a2add161f559366d42e27ce3077384aed95a4eff5ff6f736f53d4c9c7e33"
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "0e24af7b6307554b91ab124a79f0a5e8733decc96dced13482b701d3fbc9a3e3"
+      "sha256": "2bd0712d9c844c1bf08479909816423705f69d6c40fd19184c4068a5b3b1775b"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "83fb1249538fa4fa683cd7065de745dcf3c28983b6f1325f31f05217ae5d2178"
+      "sha256": "39c02e4293a1f7da216a1e7cae6af89c20dbfd648026e2054d8ec047f28dc713"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -28,7 +32,7 @@
     },
     {
       "path": "runtime/combined-patch.cjs",
-      "sha256": "831b6114c17adc104333190c8a853d8d0ea26e408893824912602806c0bc976c"
+      "sha256": "f93aef56c49251c0957cd7432e717589609c1c09d363fa205c05d3ec2a1a87a7"
     },
     {
       "path": "runtime/compat.cjs",
@@ -44,11 +48,11 @@
     },
     {
       "path": "runtime/main.cjs",
-      "sha256": "d540ddaf860802ffee3dd6cd7d38ba2f4c064a25cd8fa5821462ae15e2cd2300"
+      "sha256": "c65e740bff6980ea7ee24fc0ff608eca3bcd137fa81366482b7aa72197d596be"
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "7a432d189a186010c1a6ccbb31a527a41922c41fd29fa81202bcad7babc2b6f6"
+      "sha256": "15e64cfce6f9a81343cc318d568298628662a410dedb4192d5bb46ed4e82c860"
     },
     {
       "path": "runtime/run.ps1",

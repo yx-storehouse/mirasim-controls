@@ -18,6 +18,7 @@ const RUNTIME_FILES = Object.freeze([
   'frontend-assets.cjs',
   'diagnostic-error.cjs',
   'claude-controls-backend.cjs',
+  'antigravity-boost-backend.cjs',
   'claude-controls-frontend.cjs',
   'ultracode-backend.cjs',
   'ultracode-frontend.cjs',
