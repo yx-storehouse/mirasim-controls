@@ -2037,7 +2037,18 @@ function MirasimPowertoolsSessionSparkV1({ series, latestOut, latestTtftMs, late
   const pts = Array.isArray(series) ? series.filter(p => p && Number.isFinite(p.tps) && p.tps > 0) : [];
   if (pts.length < 2) return null;
 
-  const avg = pts.reduce((s, p) => s + p.tps, 0) / pts.length;
+  const avg = (() => {
+    const weighted = pts.filter(p => {
+      const dur = Number(p.tpsDurationMs > 0 ? p.tpsDurationMs : p.durationMs);
+      return Number.isFinite(Number(p.outputTokens)) && Number(p.outputTokens) > 0 && Number.isFinite(dur) && dur > 0;
+    });
+    if (weighted.length === pts.length) {
+      const sumOut = weighted.reduce((s, p) => s + Number(p.outputTokens), 0);
+      const sumDur = weighted.reduce((s, p) => s + Number(p.tpsDurationMs > 0 ? p.tpsDurationMs : p.durationMs), 0);
+      if (sumDur > 0) return sumOut * 1000 / sumDur;
+    }
+    return pts.reduce((s, p) => s + p.tps, 0) / pts.length;
+  })();
   const maxV = Math.max(...pts.map(p => p.tps), avg * 1.15, 1);
   const minV = Math.min(...pts.map(p => p.tps), avg * 0.65);
   const spanV = Math.max(1, maxV - minV);
@@ -2076,9 +2087,11 @@ function MirasimPowertoolsSessionSparkV1({ series, latestOut, latestTtftMs, late
     } catch {}
   };
 
-  const outVal = activeItem.outputTokens;
-  const ttftVal = activeItem.ttftMs;
-  const modeTag = activeItem.streamed ? "流式" : "整段";
+  const outVal = isHover ? activeItem.outputTokens : (activeItem.outputTokens ?? latestOut);
+  const ttftVal = isHover ? activeItem.ttftMs : (activeItem.ttftMs ?? latestTtftMs);
+  const modeTag = isHover
+    ? (activeItem.streamed ? "流式" : "整段")
+    : (activeItem.streamed != null ? (activeItem.streamed ? "流式" : "整段") : (latestMode === "stream" ? "流式" : "整段"));
 
   return jsx.jsxs("div", {
     className: "mpt-spark-card",
@@ -3584,10 +3597,15 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
 
   React.useEffect(() => {
     if (!client || !sessionKey) { setLive(null); return; }
+    setLive(prev => (prev && prev.sessionKey === sessionKey ? prev : null));
     let cancelled = false;
     const poll = () => {
       MirasimPowertoolsBusV1.rpc(client, "sessionLive", { sessionKey, agent: agent || "" }, 10000)
-        .then(data => { if (!cancelled) setLive(data); })
+        .then(data => {
+          if (!cancelled && (!data || !data.sessionKey || data.sessionKey === sessionKey)) {
+            setLive(data);
+          }
+        })
         .catch(() => {});
     };
     poll();
@@ -3664,9 +3682,9 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
         jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "轮次 / 步数" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.turns != null || live?.stepCount != null ? `${live.turns ?? 1} / ${live.stepCount ?? live.requestCount ?? 0}` : `${live?.requestCount ?? 0} 次请求` })] }),
         jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "累计 Token" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalTokens, true) : "—" })] }),
         jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "API 参考费用" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtMoney(live.totalCostUsd, currency, fxRate) : "—" })] }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "平均速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.avgTps != null ? `${Number(live.avgTps).toFixed(1)} tok/s` : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "平均速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.avgTps != null ? `${Number(live.avgTps).toFixed(1)} tok/s${live?.avgTpsMode === "whole" ? " (整段)" : ""}` : "—" })] }),
         jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "峰值速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.peakTps != null ? `${Number(live.peakTps).toFixed(1)} tok/s` : "—" })] }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "最近速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.tps != null ? `${Number(live.tps).toFixed(1)} tok/s` : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "最近速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.tps != null ? `${Number(live.tps).toFixed(1)} tok/s${live?.latestTpsMode === "whole" ? " (整段)" : ""}` : "—" })] }),
 
         jsx.jsx(MirasimPowertoolsSessionSparkV1, {
           series: live?.recentSpeedSeries,
@@ -3692,6 +3710,7 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
           children: [
             jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "输入" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalInputTokens, true) : "—" })] }),
             jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "缓存读取" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalCacheReadTokens, true) : "—" })] }),
+            live?.totalCacheWriteTokens > 0 && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "缓存写入" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtCompact(live.totalCacheWriteTokens, true) })] }),
             jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "输出" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalOutputTokens, true) : "—" })] }),
             live?.thinkingTokens > 0 && jsx.jsxs("div", {
               className: "mpt-pop-row indent",
@@ -3764,7 +3783,9 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
         "aria-expanded": popOpen ? "true" : "false",
         style: { color: tpsColor },
         onClick: () => setPopOpen(v => !v),
-        title: "点击展开会话统计与吞吐趋势",
+        title: tpsVal != null
+          ? `${live?.latestTpsMode === "whole" ? "最近整段速度（含首字）" : "最近流式解码速度"} ${Number(tpsVal).toFixed(1)} tok/s · 点击展开会话统计与吞吐趋势`
+          : "点击展开会话统计与吞吐趋势",
         children: [
           isWorking && !isAwaiting && jsx.jsx("span", { className: "mpt-live-dot" }),
           jsx.jsx(MptIconGauge, { size: 14 }),

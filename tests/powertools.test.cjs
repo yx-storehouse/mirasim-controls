@@ -84,6 +84,7 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
   t.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
 
   const fakeOs = { ...os, homedir: () => tmpHome };
+  const fakeProcess = { ...process, env: { ...process.env, MIRASIM_HOME: '', ANTIGRAVITY_APP_DATA_DIR: '' } };
   const customRequire = id => (id === 'node:os' ? fakeOs : require(id));
   const code = ptBackend.buildBackendRuntime() + '\nmodule.exports = __mirasimPowertoolsRpc;';
   const mod = { exports: null };
@@ -91,7 +92,7 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
     require: customRequire,
     module: mod,
     exports: mod.exports,
-    process,
+    process: fakeProcess,
     Buffer,
     console,
     Map,
@@ -196,15 +197,19 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
   assert.equal(okOnly.total, 2);
   assert.ok(okOnly.rows.every(r => r.ok && r.cacheHitRate != null));
 
-  // 3. SessionLive TPS, recentSpeedSeries, modelTimeMs
+  // 3. SessionLive TPS, recentSpeedSeries, modelTimeMs, cacheWriteTokens, inFlight ISO ts, <20 token filter
   const live = await callRpc('sessionLive', { sessionKey: 'claude:sess-claude-1', agent: 'claude' });
   assert.equal(live.tps, 100);
+  assert.equal(live.avgTps, 100);
+  assert.equal(live.avgTpsMode, 'whole');
+  assert.equal(live.latestTpsMode, 'whole');
   assert.equal(live.requestCount, 2);
   assert.equal(live.errorCount, 1);
   assert.equal(live.cacheHitRate, 90);
   assert.equal(live.projectName, 'excl');
   assert.equal(live.modelTimeMs, 4800);
   assert.equal(live.recentSpeedSeries.length, 1);
+  assert.equal(live.recentSpeedSeries[0].tpsDurationMs, 4000);
   assert.equal(live.awaiting, true);
   assert.equal(live.phase, 'awaiting');
   assert.equal(live.interactionCount, 1);
@@ -257,6 +262,9 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.ok(patched.source.includes('u_breathe'), 'WebGL shader must support awaiting breathing mode');
   assert.ok(patched.source.includes('st.glCanvas !== canvas'), 'WebGL beam must rebind if canvas node changes');
   assert.ok(patched.source.includes('if (!st.active && st.fade <= 0.001)'), 'WebGL beam must never abort RAF while active');
+  assert.ok(patched.source.includes('prev && prev.sessionKey === sessionKey ? prev : null'), 'switching sessionKey must clear stale live TPS');
+  assert.ok(patched.source.includes('p.tpsDurationMs > 0 ? p.tpsDurationMs : p.durationMs'), 'sparkline average must be token-weighted');
+  assert.ok(patched.source.includes('totalCacheWriteTokens'), 'session popover must expose cacheWriteTokens');
   assert.ok(patched.source.includes('ys.createPortal'));
   checkSyntax(patched.source, 'module');
 
@@ -270,4 +278,241 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.throws(() => ptFrontend.detectPowertoolsFrontend(patched.source), /already-patched|Existing powertools/);
   // Missing composer root anchor must fail closed
   assert.throws(() => ptFrontend.detectPowertoolsFrontend(src.replace('"data-composer": "root"', '"data-composer": "x"').replace('"data-composer":"root"', '"data-composer":"x"')), /Composer root ref anchor/);
+});
+
+test('powertools 4.8.3 resolves nativeSessionId, aligns bufferedTail/stream bucketing/checkpoints, deduplicates Antigravity turnTotal, and refreshes WAL', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mirasim-pt-483-'));
+  t.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
+
+  const encVarint = n => {
+    let v = BigInt(n);
+    const out = [];
+    while (v >= 0x80n) { out.push(Number((v & 0x7fn) | 0x80n)); v >>= 7n; }
+    out.push(Number(v));
+    return Buffer.from(out);
+  };
+  const pbVarint = (num, val) => Buffer.concat([encVarint((num << 3) | 0), encVarint(val)]);
+  const pbBytes = (num, buf) => Buffer.concat([encVarint((num << 3) | 2), encVarint(buf.length), buf]);
+  const pbStr = (num, str) => pbBytes(num, Buffer.from(str, 'utf8'));
+  const pbDuration = ms => {
+    const sec = Math.floor(ms / 1000);
+    const ns = Math.round((ms - sec * 1000) * 1e6);
+    return Buffer.concat([pbVarint(1, sec), pbVarint(2, ns)]);
+  };
+  const pbTimestamp = ms => pbDuration(ms);
+  const encodeGen = ({ stepIdx, modelEnum, modelName, inTok, outTok, cacheRead, ttftMs, streamMs, reqId }) => {
+    const usage = Buffer.concat([
+      pbVarint(2, inTok),
+      pbVarint(3, outTok),
+      pbVarint(5, cacheRead),
+    ]);
+    const reqEntry = Buffer.concat([pbStr(1, 'request_id'), pbStr(2, reqId)]);
+    const chat = Buffer.concat([
+      modelEnum ? pbVarint(3, modelEnum) : Buffer.alloc(0),
+      pbBytes(4, usage),
+      ttftMs != null ? pbBytes(11, pbDuration(ttftMs)) : Buffer.alloc(0),
+      streamMs != null ? pbBytes(12, pbDuration(streamMs)) : Buffer.alloc(0),
+      pbBytes(20, reqEntry),
+      modelName ? pbStr(21, modelName) : Buffer.alloc(0),
+    ]);
+    return Buffer.concat([
+      pbBytes(1, chat),
+      pbVarint(2, stepIdx),
+      pbStr(4, 'exec-' + stepIdx),
+    ]);
+  };
+  const encodeStepMeta = ({ createdMs, completedMs, checkpointUsage }) => {
+    const parts = [pbBytes(1, pbTimestamp(createdMs))];
+    if (completedMs != null) parts.push(pbBytes(8, pbTimestamp(completedMs)));
+    if (checkpointUsage) {
+      const u = Buffer.concat([
+        checkpointUsage.modelEnum ? pbVarint(1, checkpointUsage.modelEnum) : Buffer.alloc(0),
+        pbVarint(2, checkpointUsage.inTok),
+        pbVarint(3, checkpointUsage.outTok),
+        pbVarint(5, checkpointUsage.cacheRead),
+        pbStr(7, checkpointUsage.reqId),
+      ]);
+      parts.push(pbBytes(9, u));
+    }
+    return Buffer.concat(parts);
+  };
+
+  // Create real Antigravity CLI SQLite DB under tmpHome/.gemini/antigravity-cli/conversations/<nativeId>.db
+  const nativeId = '2db8fb1e-0000-4000-8000-000000000001';
+  const mirasimId = '759d8ed5-0000-4000-8000-000000000002';
+  const deletedNativeId = 'fcb3da09-0000-4000-8000-000000000003';
+  const convDir = path.join(tmpHome, '.gemini', 'antigravity-cli', 'conversations');
+  fs.mkdirSync(convDir, { recursive: true });
+
+  const now = Date.now();
+  const dbPath = path.join(convDir, nativeId + '.db');
+  const db = new DatabaseSync(dbPath);
+  db.exec('PRAGMA journal_mode=WAL;');
+  db.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+  db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);');
+  const insGen = db.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)');
+  const insStep = db.prepare('INSERT INTO steps (idx, step_type, metadata) VALUES (?, ?, ?)');
+
+  // 1) Normal streamed Neon call: 1500 tok / 10000ms = 150.0 tok/s
+  insStep.run(1, 14, encodeStepMeta({ createdMs: now - 120000 }));
+  insGen.run(1, encodeGen({ stepIdx: 1, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 1000, outTok: 1500, cacheRead: 9000, ttftMs: 8000, streamMs: 10000, reqId: 'req-1' }));
+  // 2) Fast genuine streamed call that old 4.8.2 bufferedTail wrongly killed: out=469, stream=584ms, ttft=5000ms (ratio 10.5% > 6% -> streamed 803.1 tok/s!)
+  insStep.run(2, 14, encodeStepMeta({ createdMs: now - 90000 }));
+  insGen.run(2, encodeGen({ stepIdx: 2, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 1000, outTok: 469, cacheRead: 9000, ttftMs: 5000, streamMs: 584, reqId: 'req-2' }));
+  // 3) True buffered tail flush: out=595, stream=1280ms, ttft=34200ms (ratio 3.6% < 6% & out>=500 -> whole ~16.8 tok/s, excluded from stream avg)
+  insStep.run(3, 14, encodeStepMeta({ createdMs: now - 60000 }));
+  insGen.run(3, encodeGen({ stepIdx: 3, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 1000, outTok: 595, cacheRead: 9000, ttftMs: 34200, streamMs: 1280, reqId: 'req-3' }));
+  // 4) Checkpoint step with unknown enum 1340 -> must resolve preceding model (gemini-4-neon, NOT gemini-4-hydrogen) and be excluded from avgTps
+  insStep.run(4, 23, encodeStepMeta({
+    createdMs: now - 45000,
+    completedMs: now - 35000,
+    checkpointUsage: { modelEnum: 1340, inTok: 2000, outTok: 100, cacheRead: 10000, reqId: 'req-cp-1' },
+  }));
+  // 5) Quick tool-call response right after streamed calls: out=30, ttft=8000ms, stream=180ms (<500ms -> whole 3.7 tok/s); composer pill must keep last streamed speed!
+  insStep.run(5, 14, encodeStepMeta({ createdMs: now - 30000 }));
+  insGen.run(5, encodeGen({ stepIdx: 5, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 500, outTok: 30, cacheRead: 9500, ttftMs: 8000, streamMs: 180, reqId: 'req-5' }));
+
+  // Second CLI DB representing a deleted Mirasim session (no record.json)
+  const delDb = new DatabaseSync(path.join(convDir, deletedNativeId + '.db'));
+  delDb.exec('CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB);');
+  delDb.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, metadata BLOB);');
+  delDb.prepare('INSERT INTO steps (idx, step_type, metadata) VALUES (?, ?, ?)').run(1, 14, encodeStepMeta({ createdMs: now - 20000 }));
+  delDb.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(1, encodeGen({ stepIdx: 1, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 800, outTok: 600, cacheRead: 8000, ttftMs: 6000, streamMs: 4000, reqId: 'req-del-1' }));
+  delDb.close();
+
+  // Write record.json mapping mirasimId -> nativeId
+  const recDir = path.join(tmpHome, '.mirasim', 'sessions', 'antigravity', mirasimId);
+  fs.mkdirSync(recDir, { recursive: true });
+  fs.writeFileSync(path.join(recDir, 'record.json'), JSON.stringify({ id: mirasimId, nativeSessionId: nativeId }), 'utf8');
+
+  const fakeOs = { ...os, homedir: () => tmpHome };
+  const fakeProcess = { ...process, env: { ...process.env, MIRASIM_HOME: '', ANTIGRAVITY_APP_DATA_DIR: '' } };
+  const customRequire = id => (id === 'node:os' ? fakeOs : require(id));
+  const code = ptBackend.buildBackendRuntime() + '\nmodule.exports = __mirasimPowertoolsRpc;';
+  const mod = { exports: null };
+  vm.runInNewContext(code, {
+    require: customRequire, module: mod, exports: mod.exports, process: fakeProcess,
+    Buffer, console, Map, Set, Date, Math, Number, String, Object, Array, Error, Promise, BigInt, JSON, RegExp,
+  });
+  const rpc = mod.exports;
+
+  const bankedIds = [];
+  const trafficRows = [
+    // Turn-level aggregate row for mapped Mirasim session (must be deduplicated in overview/events)
+    {
+      callId: 'tr-agy-mapped', ts: now - 25000, agent: 'antigravity', sessionId: mirasimId, turnTotal: true,
+      model: 'Gemini 4 Neon (XHigh)', status: 200, durationMs: 65000, usage: 'metered',
+      input: 3500, output: 2594, cacheRead: 36500, cacheWrite: 0,
+    },
+    // /boost turn row with durationMs: -1 for mapped session (must also be deduplicated)
+    {
+      callId: 'tr-agy-boost', ts: now - 22000, agent: 'antigravity', sessionId: mirasimId, turnTotal: true,
+      model: 'Gemini 4 Neon (XHigh)', status: 200, durationMs: -1, usage: 'metered',
+      input: 1000, output: 5000, cacheRead: 20000, cacheWrite: 0,
+    },
+    // Deleted Mirasim session turnTotal row overlapping deletedNativeId DB (must be deduplicated)
+    {
+      callId: 'tr-agy-deleted', ts: now - 15000, agent: 'antigravity', sessionId: '24511d89-deleted', turnTotal: true,
+      model: 'Gemini 4 Neon (XHigh)', status: 200, durationMs: 10000, usage: 'metered',
+      input: 800, output: 600, cacheRead: 8000, cacheWrite: 0,
+    },
+    // Claude session with cacheWriteTokens + a 4-token tiny call that must be filtered from composer TPS
+    {
+      callId: 'tr-cl-1', ts: now - 50000, agent: 'claude', sessionId: 'fd8eadde',
+      model: 'claude-sonnet-4-6', status: 200, durationMs: 5331, usage: 'metered',
+      input: 100, output: 32, cacheRead: 4000, cacheWrite: 4900,
+    },
+    {
+      callId: 'tr-cl-2', ts: now - 40000, agent: 'claude', sessionId: 'fd8eadde',
+      model: 'claude-sonnet-4-6', status: 200, durationMs: 3422, usage: 'metered',
+      input: 50, output: 4, cacheRead: 1000, cacheWrite: 0,
+    },
+  ];
+
+  const callRpc = (action, params = {}, hostOverrides = {}) => new Promise((resolve, reject) => {
+    const fakeClient = {
+      client: {
+        send: frame => {
+          if (frame.type !== 'powertoolsReply') return;
+          if (frame.ok) resolve(frame.data);
+          else reject(new Error(frame.error));
+        },
+      },
+    };
+    const fakeServer = {
+      host: {
+        bankRunningDirectTurns(ids) { if (ids) bankedIds.push(...ids); },
+        inFlightModelCalls() {
+          return [{ sessionId: mirasimId, model: 'Gemini 4 Neon (XHigh)', ts: new Date(now - 2500).toISOString() }];
+        },
+        snapByKey: new Map(),
+        codexQuestions: new Set(),
+        loom: { io: { getSnapshot: () => null } },
+        ...hostOverrides,
+      },
+    };
+    const fakeDeps = {
+      traffic: () => ({
+        async calls(opts) {
+          const sess = opts.filter?.sessions?.[0];
+          const rows = sess ? trafficRows.filter(r => r.sessionId === sess) : trafficRows;
+          return { rows, nextCursor: null };
+        },
+      }),
+      userIdOf: () => 'usr-1',
+    };
+    rpc(fakeServer, fakeClient, { type: 'powertoolsRpc', reqId: 'req-483', action, params }, fakeDeps);
+  });
+
+  // 1. Resolve via record.json fallback even when params.agent is empty; confirm native DB hit & WAL + bufferedTail + stream bucketing
+  const live1 = await callRpc('sessionLive', { sessionKey: 'antigravity:' + mirasimId, agent: '' });
+  assert.equal(live1.agent, 'antigravity');
+  assert.equal(live1.sessionId, mirasimId);
+  assert.equal(live1.nativeSessionId, nativeId);
+  assert.equal(live1.tps, 803.1, 'composer pill must keep fast streamed req-2 (803.1) rather than red 3.7 tok/s from <500ms req-5');
+  assert.equal(live1.latestTpsMode, 'stream');
+  // Strict stream bucket = (1500 + 469) / (10.000 + 0.584) = 186.0 tok/s (excludes bufferedTail req-3, checkpoint step 4, and <500ms req-5)
+  assert.equal(live1.avgTps, 186);
+  assert.equal(live1.avgTpsMode, 'stream');
+  assert.ok(live1.inFlight && live1.inFlight.elapsedMs >= 2000, 'inFlight must parse ISO hit.ts');
+  assert.equal(live1.recentSpeedSeries[0].idx, 1);
+  assert.equal(live1.recentSpeedSeries[1].tpsDurationMs, 584);
+
+  // 2. Append a new streamed row directly into the open WAL-mode DB; buildSessionLive({ force: true }) must immediately see it!
+  insStep.run(6, 14, encodeStepMeta({ createdMs: now - 5000 }));
+  insGen.run(6, encodeGen({ stepIdx: 6, modelEnum: 1535, modelName: 'Gemini 4 Neon (XHigh)', inTok: 600, outTok: 900, cacheRead: 9000, ttftMs: 7000, streamMs: 6000, reqId: 'req-6' }));
+  const liveWal = await callRpc('sessionLive', { sessionKey: 'antigravity:' + mirasimId, agent: 'antigravity' });
+  assert.equal(liveWal.tps, 150, 'WAL live append must immediately update composer TPS without stale cache');
+  db.close();
+
+  // 3. Turn 0 / pendingFork resolution via loom.io.getSnapshot before record.json exists
+  const liveFork = await callRpc('sessionLive', { sessionKey: 'antigravity:fresh-fork-id', agent: 'antigravity' }, {
+    loom: { io: { getSnapshot: k => (k === 'antigravity:fresh-fork-id' ? { snapshot: { sessionId: nativeId } } : null) } },
+  });
+  assert.equal(liveFork.nativeSessionId, nativeId);
+  assert.equal(liveFork.tps, 150);
+
+  // 4. Overview deduplication & checkpoint model attribution & exclusion from avgTps
+  const ov = await callRpc('overview', { range: '24h', agentFilter: 'all' });
+  // Total events = 6 from nativeId DB (5 gen + 1 checkpoint) + 1 from deletedNativeId DB + 2 Claude traffic rows = 9 (all 3 Antigravity turnTotal rows deduplicated!)
+  assert.equal(ov.summary.requests, 9);
+  const neonStat = ov.modelStats.find(m => m.model === 'gemini-4-neon');
+  const hydroStat = ov.modelStats.find(m => m.model === 'gemini-4-hydrogen');
+  assert.ok(neonStat, 'checkpoint with unknown enum 1340 must attribute to preceding gemini-4-neon');
+  assert.equal(hydroStat, undefined, 'unknown checkpoint enum must never be hardcoded to gemini-4-hydrogen');
+  // Neon streamed avg = (1500 + 469 + 900 + 600) / (10 + 0.584 + 6 + 4) = 3469 / 20.584 = 168.5 tok/s
+  assert.equal(neonStat.avgTps, 168.5);
+  assert.equal(ov.summary.avgTps, 168.5);
+
+  // 5. Claude sessionLive: filters 4-token noise (1.2 tok/s) and counts cacheWriteTokens in cacheHitRate & totalTokens
+  const clLive = await callRpc('sessionLive', { sessionKey: 'claude:fd8eadde', agent: 'claude' });
+  assert.equal(clLive.tps, 6, '4-token 1.2 tok/s noise must be excluded from composer pill');
+  assert.equal(clLive.avgTps, 6);
+  assert.equal(clLive.latestTpsMode, 'whole');
+  assert.equal(clLive.totalCacheWriteTokens, 4900);
+  // promptTot = (100+50) + (4000+1000) + 4900 = 10050; cacheRead = 5000 -> 49.8% (not ~97%)
+  assert.equal(clLive.cacheHitRate, 49.8);
+  assert.equal(clLive.totalTokens, 10050 + 36);
+  assert.ok(bankedIds.includes('fd8eadde'), 'traffic fallback must pass mirasimSessionId to bankRunningDirectTurns');
 });

@@ -159,7 +159,9 @@ var __mirasimPowertoolsRpc = (() => {
 
   const dbCache = new Map();
   const transcriptCache = new Map();
+  const sessionRecordCache = new Map();
   const DB_CACHE_LIMIT = 256;
+  const WAL_CACHE_TTL_MS = 2000;
   let settingsCache = null;
 
   function sanitizeSettings(raw) {
@@ -368,26 +370,89 @@ var __mirasimPowertoolsRpc = (() => {
     return { costUsd: Number.isFinite(usd) ? usd : 0, priced: true };
   }
 
+  function isAuxiliaryEvent(r) {
+    return Boolean(r && (r.role === "checkpoint" || r.role === "compaction" || r.kind === "checkpoint" || r.kind === "compaction"));
+  }
+
+  function isBufferedTailFlush(outputTokens, streamingMs, durationMs) {
+    return Boolean(
+      Number.isFinite(durationMs) && durationMs > 0 &&
+      Number.isFinite(streamingMs) && streamingMs != null &&
+      streamingMs < 1500 &&
+      (streamingMs / durationMs) < 0.06 &&
+      outputTokens >= 500
+    );
+  }
+
+  function summarizeAverageSpeed(rows) {
+    const stream = { output: 0, duration: 0 };
+    const whole = { output: 0, duration: 0 };
+    for (const r of rows || []) {
+      if (!r || isAuxiliaryEvent(r)) continue;
+      const outTok = Number(r.outputTokens) || 0;
+      if (outTok < 20) continue;
+      const fullDur = Number.isFinite(r.durationMs) && r.durationMs > 0
+        ? r.durationMs
+        : (Number.isFinite(r.ttftMs) && Number.isFinite(r.streamingMs) ? r.ttftMs + r.streamingMs : null);
+      const bufferedTail = Boolean(r.streamed) && isBufferedTailFlush(outTok, r.streamingMs, fullDur);
+      const isStream = Boolean(r.streamed) && !bufferedTail;
+      const dur = bufferedTail
+        ? fullDur
+        : (Number.isFinite(r.tpsDurationMs) && r.tpsDurationMs > 0
+            ? r.tpsDurationMs
+            : (isStream && Number.isFinite(r.streamingMs) && r.streamingMs > 0 ? r.streamingMs : fullDur));
+      if (!(dur > 0)) continue;
+      const tps = outTok * 1000 / dur;
+      if (!Number.isFinite(tps) || tps <= 0 || tps >= 5000) continue;
+      const bucket = isStream ? stream : whole;
+      bucket.output += outTok;
+      bucket.duration += dur;
+    }
+    const chosen = stream.duration > 0 ? stream : whole;
+    return {
+      output: chosen.output,
+      duration: chosen.duration,
+      mode: stream.duration > 0 ? "stream" : (whole.duration > 0 ? "whole" : null),
+      avgTps: chosen.duration > 0 ? Number((chosen.output * 1000 / chosen.duration).toFixed(1)) : null,
+    };
+  }
+
   function robustPeakTps(rows) {
     if (!Array.isArray(rows) || !rows.length) return null;
     const valid = [];
     for (const r of rows) {
-      if (!r || r.role === "checkpoint") continue;
+      if (!r || isAuxiliaryEvent(r)) continue;
       if (!(r.tps > 0) || !Number.isFinite(r.tps) || r.tps >= 5000) continue;
       if (!((r.outputTokens || 0) >= 20 && (r.tpsDurationMs || 0) > 0)) continue;
-      valid.push({ tps: r.tps, out: r.outputTokens || 0, streamMs: r.streamingMs || 0, streamed: Boolean(r.streamed) });
+      const fullDur = Number.isFinite(r.durationMs) && r.durationMs > 0
+        ? r.durationMs
+        : (Number.isFinite(r.ttftMs) && Number.isFinite(r.streamingMs) ? r.ttftMs + r.streamingMs : null);
+      const wholeTps = Number.isFinite(r.wholeTps) && r.wholeTps > 0
+        ? r.wholeTps
+        : (fullDur > 0 ? Number(((r.outputTokens || 0) * 1000 / fullDur).toFixed(1)) : null);
+      valid.push({ tps: r.tps, wholeTps, out: r.outputTokens || 0, streamMs: r.streamingMs || 0, streamed: Boolean(r.streamed) });
     }
     if (!valid.length) return null;
-    const sustained = valid.filter(v => v.out >= 100 && (v.streamed ? v.streamMs >= 2500 : true));
-    const pool = (sustained.length >= 3 ? sustained : valid).map(v => v.tps).sort((a, b) => a - b);
-    if (pool.length >= 5) {
-      const q1 = pool[Math.floor((pool.length - 1) * 0.25)];
-      const q3 = pool[Math.floor((pool.length - 1) * 0.75)];
-      const fence = q3 + 1.5 * Math.max(0, q3 - q1);
-      const fenced = pool.filter(v => v <= fence);
-      if (fenced.length) return Number(fenced[fenced.length - 1].toFixed(1));
+    const sustainedStream = valid.filter(v => v.streamed && v.out >= 100 && v.streamMs >= 3000);
+    const sustained = valid.filter(v => v.out >= 100 && (v.streamed ? v.streamMs >= 3000 : true));
+    const streamPool = valid.filter(v => v.streamed);
+    const pool = sustainedStream.length >= 1
+      ? sustainedStream
+      : (sustained.length >= 3 ? sustained : (streamPool.length ? streamPool : valid));
+    const sorted = pool.map(v => v.tps).sort((a, b) => a - b);
+    if (sorted.length >= 5) {
+      const quantile = p => {
+        const pos = (sorted.length - 1) * p;
+        const lo = Math.floor(pos), hi = Math.ceil(pos);
+        return lo === hi ? sorted[lo] : sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+      };
+      const q1 = quantile(0.25);
+      const q3 = quantile(0.75);
+      const fence = Math.max(q3 + 1.5 * Math.max(0, q3 - q1), q3 * 1.25);
+      const accepted = pool.filter(v => v.tps <= fence || (v.wholeTps != null && v.wholeTps >= v.tps * 0.5));
+      if (accepted.length) return Number(Math.max(...accepted.map(v => v.tps)).toFixed(1));
     }
-    return Number(pool[pool.length - 1].toFixed(1));
+    return Number(sorted[sorted.length - 1].toFixed(1));
   }
 
   function resolveSpeed(outputTokens, ttftMs, streamingMs, durationMs) {
@@ -395,14 +460,12 @@ var __mirasimPowertoolsRpc = (() => {
     const totalMs = Number.isFinite(durationMs) && durationMs > 0
       ? durationMs
       : (Number.isFinite(ttftMs) && Number.isFinite(streamingMs) ? ttftMs + streamingMs : null);
-    const bufferedTail = Boolean(
-      Number.isFinite(streamingMs) && streamingMs > 0 && Number.isFinite(totalMs) && totalMs > 0 &&
-      outTok >= 150 && streamingMs < 1500 && totalMs >= 3000 && (outTok * 1000 / streamingMs) > 600
-    );
+    const bufferedTail = isBufferedTailFlush(outTok, streamingMs, totalMs);
     const streamed = Boolean(Number.isFinite(streamingMs) && streamingMs >= 500 && outTok >= 20 && !bufferedTail);
     const tpsMs = streamed ? streamingMs : totalMs;
     const tps = outTok > 0 && Number.isFinite(tpsMs) && tpsMs > 0 ? Number((outTok * 1000 / tpsMs).toFixed(1)) : null;
-    return { durationMs: totalMs, tpsDurationMs: tpsMs, tps, streamed };
+    const wholeTps = outTok > 0 && Number.isFinite(totalMs) && totalMs > 0 ? Number((outTok * 1000 / totalMs).toFixed(1)) : null;
+    return { durationMs: totalMs, tpsDurationMs: tpsMs, tps, wholeTps, streamed };
   }
 
   function decodeAgyGeneration(bytes) {
@@ -567,16 +630,22 @@ var __mirasimPowertoolsRpc = (() => {
     }
   }
 
-  function readAgyDb(dbPath, conversationId, sourceTag) {
+  function readAgyDb(dbPath, conversationId, sourceTag, opts) {
     if (!DatabaseSync || !fs.existsSync(dbPath)) return null;
-    const stamp = [dbPath, dbPath + "-wal"].map(p => {
+    const force = Boolean(opts && opts.force);
+    const walPath = dbPath + "-wal";
+    const hasWal = fs.existsSync(walPath);
+    const stamp = [dbPath, walPath].map(p => {
       try { const s = fs.statSync(p); return s.mtimeMs + ":" + s.size; } catch { return ""; }
     }).join("|");
     const cached = dbCache.get(dbPath);
-    if (cached && cached.stamp === stamp) {
-      dbCache.delete(dbPath);
-      dbCache.set(dbPath, cached);
-      return cached.value;
+    if (!force && cached && cached.stamp === stamp) {
+      // On Windows NTFS, open -wal handles can report stale mtime/size; expire WAL-backed entries quickly.
+      if (!hasWal || (Date.now() - (cached.readAt || 0)) < WAL_CACHE_TTL_MS) {
+        dbCache.delete(dbPath);
+        dbCache.set(dbPath, cached);
+        return cached.value;
+      }
     }
     let db = null;
     try {
@@ -602,6 +671,23 @@ var __mirasimPowertoolsRpc = (() => {
           if (g.requestId) coveredIds.add(g.requestId);
         } catch {}
       }
+      const genModelsByStep = [];
+      for (const g of gens) {
+        const resolved = g.modelName || KNOWN_AGY_ENUMS.get(g.modelEnum);
+        if (!resolved) continue;
+        const maxStep = Array.isArray(g.stepIndices) && g.stepIndices.length ? Math.max(...g.stepIndices) : -1;
+        genModelsByStep.push({ step: maxStep, genIndex: g.index, modelEnum: g.modelEnum || null, modelName: resolved });
+      }
+      const resolvePrecedingModel = (stepIdx, modelEnum) => {
+        let best = null, matchingEnum = null;
+        const later = (a, b) => !b || a.step > b.step || (a.step === b.step && a.genIndex > b.genIndex);
+        for (const item of genModelsByStep) {
+          if (item.step < 0 || item.step >= stepIdx) continue;
+          if (later(item, best)) best = item;
+          if (modelEnum && item.modelEnum === modelEnum && later(item, matchingEnum)) matchingEnum = item;
+        }
+        return matchingEnum?.modelName || KNOWN_AGY_ENUMS.get(modelEnum) || best?.modelName || "unknown";
+      };
       const times = new Map();
       const checkpointEvents = [];
       let hasStepType = false;
@@ -639,6 +725,7 @@ var __mirasimPowertoolsRpc = (() => {
               const reqId = pbString(usage, 7) || pbString(usage, 11) || pbString(f, 35) || "";
               if ((inTok > 0 || outTok > 0 || crTok > 0) && (!reqId || !coveredIds.has(reqId))) {
                 const mEnum = pbFirst(usage, 1, 0) || null;
+                const cpRawModel = resolvePrecedingModel(row.idx, mEnum);
                 const ts = Number.isFinite(createdMs) ? createdMs : (Number.isFinite(startedMs) ? startedMs : (Number.isFinite(completedMs) ? completedMs : null));
                 const endMs = Number.isFinite(completedMs) ? completedMs : finishedMs;
                 const dur = Number.isFinite(ts) && Number.isFinite(endMs) && endMs >= ts ? endMs - ts : null;
@@ -652,8 +739,8 @@ var __mirasimPowertoolsRpc = (() => {
                   projectId,
                   projectName,
                   projectPath,
-                  rawModel: KNOWN_AGY_ENUMS.get(mEnum) || "gemini-4-hydrogen",
-                  model: canonicalModelKey(KNOWN_AGY_ENUMS.get(mEnum) || "gemini-4-hydrogen", ""),
+                  rawModel: cpRawModel,
+                  model: canonicalModelKey(cpRawModel, ""),
                   role: "checkpoint",
                   ok: true,
                   status: 200,
@@ -670,6 +757,7 @@ var __mirasimPowertoolsRpc = (() => {
                   streamingMs: null,
                   durationMs: dur,
                   tps: outTok > 0 && dur > 0 ? Number((outTok * 1000 / dur).toFixed(1)) : null,
+                  wholeTps: outTok > 0 && dur > 0 ? Number((outTok * 1000 / dur).toFixed(1)) : null,
                   tpsDurationMs: dur,
                   streamed: false,
                   rawCostUsd: null,
@@ -719,6 +807,7 @@ var __mirasimPowertoolsRpc = (() => {
           streamingMs: g.streamingMs,
           durationMs: spd.durationMs,
           tps: spd.tps,
+          wholeTps: spd.wholeTps,
           tpsDurationMs: spd.tpsDurationMs,
           streamed: spd.streamed,
           rawCostUsd: null,
@@ -742,7 +831,7 @@ var __mirasimPowertoolsRpc = (() => {
       };
       dbCache.delete(dbPath);
       if (dbCache.size >= DB_CACHE_LIMIT) dbCache.delete(dbCache.keys().next().value);
-      dbCache.set(dbPath, { stamp, value });
+      dbCache.set(dbPath, { stamp, readAt: Date.now(), value });
       return value;
     } catch {
       return null;
@@ -751,17 +840,86 @@ var __mirasimPowertoolsRpc = (() => {
     }
   }
 
+  function mirasimHomeDir() {
+    const envHome = String(process.env.MIRASIM_HOME || "").trim();
+    return envHome || path.join(os.homedir(), ".mirasim");
+  }
+
   function agyRoots(settings) {
     const out = [];
+    const seen = new Set();
+    const pushRoot = (dir, tag) => {
+      if (!dir) return;
+      const norm = path.resolve(dir);
+      if (seen.has(norm)) return;
+      seen.add(norm);
+      out.push({ dir: norm, tag });
+    };
     const gem = path.join(os.homedir(), ".gemini");
-    if (settings.sources.antigravityCli) out.push({ dir: path.join(gem, "antigravity-cli"), tag: "antigravity-cli" });
-    if (settings.sources.antigravityDesktop) out.push({ dir: path.join(gem, "antigravity"), tag: "antigravity-desktop" });
+    if (settings.sources.antigravityCli) {
+      const envDir = String(process.env.ANTIGRAVITY_APP_DATA_DIR || "").trim();
+      if (envDir) pushRoot(envDir, "antigravity-cli");
+      pushRoot(path.join(gem, "antigravity-cli"), "antigravity-cli");
+    }
+    if (settings.sources.antigravityDesktop) {
+      pushRoot(path.join(gem, "antigravity"), "antigravity-desktop");
+    }
     return out;
   }
 
+  function readMirasimRecordNativeId(agentName, mirasimId) {
+    if (!agentName || !mirasimId) return null;
+    if (!/^[a-zA-Z0-9_-]{1,64}$/.test(agentName) || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(mirasimId)) return null;
+    const recPath = path.join(mirasimHomeDir(), "sessions", agentName, mirasimId, "record.json");
+    try {
+      const st = fs.statSync(recPath);
+      const stamp = st.mtimeMs + ":" + st.size;
+      const cached = sessionRecordCache.get(recPath);
+      if (cached && cached.stamp === stamp) return cached.nativeId;
+      const parsed = JSON.parse(fs.readFileSync(recPath, "utf8"));
+      const nativeId = typeof parsed?.nativeSessionId === "string" && parsed.nativeSessionId.trim()
+        ? parsed.nativeSessionId.trim()
+        : null;
+      sessionRecordCache.set(recPath, { stamp, nativeId });
+      return nativeId;
+    } catch {
+      return null;
+    }
+  }
+
+  function buildAgySessionIdMap(server) {
+    const map = new Map();
+    try {
+      const snaps = server?.["host"]?.["snapByKey"];
+      if (snaps && typeof snaps.entries === "function") {
+        for (const [k, wrap] of snaps.entries()) {
+          if (typeof k !== "string" || !k.startsWith("antigravity:")) continue;
+          const sid = k.slice("antigravity:".length).trim();
+          const snap = wrap?.["snap"] || wrap || null;
+          const nid = typeof snap?.["sessionId"] === "string" ? snap["sessionId"].trim() : "";
+          if (sid && nid) map.set(sid, nid);
+        }
+      }
+    } catch {}
+    try {
+      const dir = path.join(mirasimHomeDir(), "sessions", "antigravity");
+      if (fs.existsSync(dir)) {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const sid = entry.name;
+          if (map.has(sid)) continue;
+          const nid = readMirasimRecordNativeId("antigravity", sid);
+          if (nid) map.set(sid, nid);
+        }
+      }
+    } catch {}
+    return map;
+  }
+
   function scanAgyEvents(settings, fromMs, toMs) {
-    if (!DatabaseSync) return [];
+    if (!DatabaseSync) return { events: [], cliDbIds: new Set() };
     const seenIds = new Set();
+    const cliDbIds = new Set();
     const out = [];
     for (const root of agyRoots(settings)) {
       const convDir = path.join(root.dir, "conversations");
@@ -771,17 +929,17 @@ var __mirasimPowertoolsRpc = (() => {
       for (const entry of entries) {
         if (!entry.isFile() || !entry.name.endsWith(".db")) continue;
         const dbPath = path.join(convDir, entry.name);
-        // Fast skip files untouched long before fromMs
-        if (fromMs > 0) {
+        const convId = entry.name.slice(0, -3);
+        if (root.tag === "antigravity-cli") cliDbIds.add(convId);
+        // Fast skip files untouched long before fromMs (never fast-skip WAL-backed active DBs on Windows NTFS)
+        const hasWal = fs.existsSync(dbPath + "-wal");
+        if (fromMs > 0 && !hasWal) {
           try {
             const st = fs.statSync(dbPath);
-            let walMtime = 0;
-            try { walMtime = fs.statSync(dbPath + "-wal").mtimeMs; } catch {}
-            if (Math.max(st.mtimeMs, walMtime) < fromMs - 3600e3) continue;
+            if (st.mtimeMs < fromMs - 3600e3) continue;
           } catch { continue; }
         }
-        const convId = entry.name.slice(0, -3);
-        const parsed = readAgyDb(dbPath, convId, root.tag);
+        const parsed = readAgyDb(dbPath, convId, root.tag, { force: false });
         if (!parsed) continue;
         for (const ev of parsed.events) {
           if (!Number.isFinite(ev.ts)) continue;
@@ -793,7 +951,7 @@ var __mirasimPowertoolsRpc = (() => {
         }
       }
     }
-    return out;
+    return { events: out, cliDbIds };
   }
 
   async function scanTrafficEvents(deps, userId, fromMs, toMs, sessionFilter) {
@@ -862,8 +1020,10 @@ var __mirasimPowertoolsRpc = (() => {
         streamingMs: null,
         durationMs: dur,
         tps,
+        wholeTps: tps,
         tpsDurationMs: dur,
         streamed: false,
+        turnTotal: Boolean(r.turnTotal),
         rawCostUsd: typeof r.costUsd === "number" && Number.isFinite(r.costUsd) ? r.costUsd : null,
         leg: r.leg || "",
         provider: r.provider || "",
@@ -872,18 +1032,44 @@ var __mirasimPowertoolsRpc = (() => {
   }
 
   async function collectAllEvents(server, client, deps, settings, fromMs, toMs) {
-    const agyEvents = scanAgyEvents(settings, fromMs, toMs);
+    const agyScan = scanAgyEvents(settings, fromMs, toMs);
+    const agyEvents = agyScan.events;
+    const cliDbIds = agyScan.cliDbIds;
     let trafficEvents = [];
     if (settings.sources.mirasimTraffic) {
       try { server?.["host"]?.["bankRunningDirectTurns"]?.(); } catch {}
       const userId = deps?.userIdOf ? deps.userIdOf(client) : undefined;
       trafficEvents = await scanTrafficEvents(deps, userId, fromMs, toMs, null);
     }
+    const agySessionMap = settings.sources.antigravityCli ? buildAgySessionIdMap(server) : new Map();
     const agySigs = new Set(agyEvents.map(e => Math.floor((e.ts || 0) / 5000) + "|" + e.model + "|" + e.outputTokens));
+    const cliEvents = agyEvents.filter(e => e.source === "antigravity-cli");
+    const isCoveredByCliDb = te => {
+      if (!settings.sources.antigravityCli || !DatabaseSync) return false;
+      const sid = te.sessionId || "";
+      if (sid && cliDbIds.has(sid)) return true;
+      const mappedNative = sid ? agySessionMap.get(sid) : null;
+      if (mappedNative && cliDbIds.has(mappedNative)) return true;
+      // Fallback for deleted Mirasim sessions whose record.json is gone while the CLI SQLite DB remains
+      if (te.turnTotal && cliEvents.length > 0 && Number.isFinite(te.ts) && te.ts > 0) {
+        const lookbackMs = te.durationMs != null && te.durationMs > 0
+          ? Math.max(te.durationMs, 120000) + 90000
+          : 690000;
+        const winStart = te.ts - lookbackMs;
+        const winEnd = te.ts + 90000;
+        for (const ce of cliEvents) {
+          if (!Number.isFinite(ce.ts) || ce.ts < winStart || ce.ts > winEnd) continue;
+          if (te.model && ce.model && te.model === ce.model) return true;
+          if (te.projectId && te.projectId !== "__unassigned__" && ce.projectId === te.projectId) return true;
+        }
+      }
+      return false;
+    };
     const merged = [...agyEvents];
     for (const te of trafficEvents) {
-      if (te.agent === "antigravity" && agySigs.has(Math.floor((te.ts || 0) / 5000) + "|" + te.model + "|" + te.outputTokens)) {
-        continue;
+      if (te.agent === "antigravity") {
+        if (isCoveredByCliDb(te)) continue;
+        if (agySigs.has(Math.floor((te.ts || 0) / 5000) + "|" + te.model + "|" + te.outputTokens)) continue;
       }
       merged.push(te);
     }
@@ -961,7 +1147,7 @@ var __mirasimPowertoolsRpc = (() => {
     let success = 0, errors = 0, retries = 0;
     let inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, totalTokens = 0;
     let costUsd = 0, pricedCalls = 0;
-    let tpsOutSum = 0, tpsMsSum = 0, peakTps = 0;
+    let peakTps = 0;
 
     for (const ev of filtered) {
       if (ev.ok) success++; else errors++;
@@ -972,9 +1158,7 @@ var __mirasimPowertoolsRpc = (() => {
       cacheWriteTokens += ev.cacheWriteTokens || 0;
       totalTokens += ev.totalTokens || 0;
       if (ev.priced) { pricedCalls++; costUsd += ev.costUsd || 0; }
-      if (ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
-        tpsOutSum += ev.outputTokens;
-        tpsMsSum += ev.tpsDurationMs;
+      if (!isAuxiliaryEvent(ev) && ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
         if (ev.tps > peakTps && ev.tps < 5000) peakTps = ev.tps;
       }
     }
@@ -983,7 +1167,7 @@ var __mirasimPowertoolsRpc = (() => {
     const promptTotal = inputTokens + cacheReadTokens + cacheWriteTokens;
     const cacheHitRate = promptTotal > 0 ? Number((cacheReadTokens * 100 / promptTotal).toFixed(1)) : 0;
     const avgCostUsd = pricedCalls > 0 ? costUsd / pricedCalls : 0;
-    const avgTps = tpsMsSum > 0 ? Number((tpsOutSum * 1000 / tpsMsSum).toFixed(1)) : null;
+    const avgTps = summarizeAverageSpeed(filtered).avgTps;
     const robustPeak = robustPeakTps(filtered);
 
     // Effective span for sparklines / heatmap / health timeline / projects
@@ -1052,8 +1236,6 @@ var __mirasimPowertoolsRpc = (() => {
           pricedCalls: 0,
           ttftSum: 0,
           ttftCount: 0,
-          tpsOut: 0,
-          tpsMs: 0,
           peakTps: 0,
           evRows: [],
           slots: Array.from({ length: healthSlotsN }, (_, i) => ({
@@ -1074,9 +1256,7 @@ var __mirasimPowertoolsRpc = (() => {
       entry.outputTokens += ev.outputTokens || 0;
       if (ev.priced) { entry.pricedCalls++; entry.costUsd += ev.costUsd || 0; }
       if (ev.ttftMs != null && ev.ttftMs > 0) { entry.ttftSum += ev.ttftMs; entry.ttftCount++; }
-      if (ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
-        entry.tpsOut += ev.outputTokens;
-        entry.tpsMs += ev.tpsDurationMs;
+      if (!isAuxiliaryEvent(ev) && ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
         if (ev.tps > entry.peakTps && ev.tps < 5000) entry.peakTps = ev.tps;
       }
       entry.evRows.push(ev);
@@ -1123,7 +1303,7 @@ var __mirasimPowertoolsRpc = (() => {
         costUsd: m.costUsd,
         priced: m.pricedCalls > 0,
         avgTtftMs: m.ttftCount > 0 ? Math.round(m.ttftSum / m.ttftCount) : null,
-        avgTps: m.tpsMs > 0 ? Number((m.tpsOut * 1000 / m.tpsMs).toFixed(1)) : null,
+        avgTps: summarizeAverageSpeed(m.evRows).avgTps,
         peakTps: robustPeakTps(m.evRows) ?? (m.peakTps > 0 ? Number(m.peakTps.toFixed(1)) : null),
         color: MODEL_COLORS[idx % MODEL_COLORS.length],
       };
@@ -1249,16 +1429,48 @@ var __mirasimPowertoolsRpc = (() => {
     return null;
   }
 
-  async function buildSessionLive(server, client, deps, params, settings) {
-    const sessionKey = String(params?.sessionKey || "");
-    const agent = String(params?.agent || "").toLowerCase();
-    let rawId = extractRawSessionId(sessionKey);
+  async function resolveNativeSessionId(server, sessionKey, agentName, mirasimId) {
+    const clean = v => (typeof v === "string" && v.trim() ? v.trim() : null);
     try {
-      const sessObj = server?.["host"]?.["getSession"]?.(sessionKey);
-      if (sessObj?.nativeSessionId && typeof sessObj.nativeSessionId === "string") {
-        rawId = sessObj.nativeSessionId;
+      const snap = server?.["host"]?.["loom"]?.["io"]?.["getSnapshot"]?.(sessionKey)?.["snapshot"];
+      const id = clean(snap?.["sessionId"]);
+      if (id) return id;
+    } catch {}
+    try {
+      const wrap = server?.["host"]?.["snapByKey"]?.get?.(sessionKey);
+      const snap = wrap?.["snap"] || wrap || null;
+      const id = clean(snap?.["sessionId"]);
+      if (id) return id;
+    } catch {}
+    try {
+      if (typeof server?.["host"]?.["nativeIdForSession"] === "function") {
+        const id = clean(await server["host"]["nativeIdForSession"](sessionKey));
+        if (id) return id;
       }
     } catch {}
+    try {
+      if (typeof server?.["host"]?.["listedNativeIdForSession"] === "function") {
+        const id = clean(await server["host"]["listedNativeIdForSession"](sessionKey));
+        if (id) return id;
+      }
+    } catch {}
+    try {
+      const id = clean(readMirasimRecordNativeId(agentName, mirasimId));
+      if (id) return id;
+    } catch {}
+    return mirasimId;
+  }
+
+  async function buildSessionLive(server, client, deps, params, settings) {
+    const sessionKey = String(params?.sessionKey || "");
+    let agent = String(params?.agent || "").trim().toLowerCase();
+    if (!agent && sessionKey.includes(":")) {
+      agent = sessionKey.slice(0, sessionKey.indexOf(":")).trim().toLowerCase();
+    }
+    const mirasimSessionId = extractRawSessionId(sessionKey);
+    const nativeSessionId = agent === "antigravity"
+      ? await resolveNativeSessionId(server, sessionKey, agent, mirasimSessionId)
+      : mirasimSessionId;
     const now = Date.now();
     let events = [];
     let latestContext = null;
@@ -1284,19 +1496,31 @@ var __mirasimPowertoolsRpc = (() => {
 
     try {
       const liveCalls = server?.["host"]?.["inFlightModelCalls"]?.() || [];
-      const hit = liveCalls.find(c => c && rawId && (c.sessionId === rawId || String(c.sessionKey || "").endsWith(rawId)));
+      const hit = liveCalls.find(c => {
+        if (!c) return false;
+        if (sessionKey && c.sessionKey === sessionKey) return true;
+        if (mirasimSessionId && (c.sessionId === mirasimSessionId || String(c.sessionKey || "").endsWith(mirasimSessionId))) return true;
+        if (nativeSessionId && (c.sessionId === nativeSessionId || String(c.sessionKey || "").endsWith(nativeSessionId))) return true;
+        return false;
+      });
       if (hit) {
+        const startedMs = typeof hit.startedAt === "number" && Number.isFinite(hit.startedAt)
+          ? hit.startedAt
+          : (typeof hit.ts === "number" && Number.isFinite(hit.ts)
+              ? hit.ts
+              : (typeof hit.ts === "string" ? Date.parse(hit.ts) : NaN));
         inFlight = {
           model: canonicalModelKey(hit.model || "", ""),
-          elapsedMs: hit.startedAt ? Math.max(0, now - hit.startedAt) : null,
+          elapsedMs: Number.isFinite(startedMs) ? Math.max(0, now - startedMs) : null,
         };
       }
     } catch {}
 
     if (agent === "antigravity") {
-      const found = findAgyDbForSession(rawId, settings);
+      const found = findAgyDbForSession(nativeSessionId, settings)
+        || (mirasimSessionId && mirasimSessionId !== nativeSessionId ? findAgyDbForSession(mirasimSessionId, settings) : null);
       if (found) {
-        const parsed = readAgyDb(found.dbPath, found.convId, found.tag);
+        const parsed = readAgyDb(found.dbPath, found.convId, found.tag, { force: true });
         if (parsed) {
           events = parsed.events.map(ev => {
             const c = computeCostUsd(ev, settings);
@@ -1318,10 +1542,10 @@ var __mirasimPowertoolsRpc = (() => {
       }
     }
 
-    if (!events.length && rawId && settings.sources.mirasimTraffic) {
-      try { server?.["host"]?.["bankRunningDirectTurns"]?.([rawId]); } catch {}
+    if (!events.length && mirasimSessionId && settings.sources.mirasimTraffic) {
+      try { server?.["host"]?.["bankRunningDirectTurns"]?.([mirasimSessionId]); } catch {}
       const userId = deps?.userIdOf ? deps.userIdOf(client) : undefined;
-      const rows = await scanTrafficEvents(deps, userId, now - 30 * 86400e3, now + 60000, rawId);
+      const rows = await scanTrafficEvents(deps, userId, now - 30 * 86400e3, now + 60000, mirasimSessionId);
       events = rows.map(ev => {
         const c = computeCostUsd(ev, settings);
         return { ...ev, costUsd: c.costUsd, priced: c.priced };
@@ -1330,63 +1554,78 @@ var __mirasimPowertoolsRpc = (() => {
     }
 
     events.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-    const mainEvents = events.filter(e => e.role !== "checkpoint");
-    const lastWithTps = [...mainEvents].reverse().find(e => e.tps != null && e.tps > 0);
-    let tpsOut = 0, tpsMs = 0, peakTps = 0, ttftSum = 0, ttftCount = 0;
-    let totalIn = 0, totalOut = 0, totalCache = 0, totalThinking = 0, totalCost = 0, errCount = 0;
+    const mainEvents = events.filter(e => !isAuxiliaryEvent(e));
+    const validSpeedEvents = mainEvents.filter(
+      e => e.tps != null && Number.isFinite(e.tps) && e.tps > 0 && e.tps < 5000 && (e.outputTokens || 0) >= 20
+    );
+    const lastValid = validSpeedEvents[validSpeedEvents.length - 1] || null;
+    const lastStreamed = [...validSpeedEvents].reverse().find(e => e.streamed) || null;
+    const lastWithTps = (
+      lastValid && !lastValid.streamed && lastStreamed &&
+      lastValid.streamingMs != null && lastValid.streamingMs < 500 &&
+      (!lastValid.model || !lastStreamed.model || lastValid.model === lastStreamed.model)
+    ) ? lastStreamed : lastValid;
+
+    const speedSummary = summarizeAverageSpeed(mainEvents);
+    let peakTps = 0, ttftSum = 0, ttftCount = 0;
+    let totalIn = 0, totalOut = 0, totalCache = 0, totalCacheWrite = 0, totalThinking = 0, totalCost = 0, errCount = 0;
     let modelTimeMs = 0;
     for (const ev of events) {
       totalIn += ev.inputTokens || 0;
       totalOut += ev.outputTokens || 0;
       totalCache += ev.cacheReadTokens || 0;
+      totalCacheWrite += ev.cacheWriteTokens || 0;
       totalThinking += ev.reasoningTokens || 0;
       totalCost += ev.costUsd || 0;
       if (!ev.ok) errCount++;
       if (ev.durationMs != null && ev.durationMs > 0 && ev.durationMs < 3600e3) {
         modelTimeMs += ev.durationMs;
       }
-      if (ev.role !== "checkpoint" && ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
-        tpsOut += ev.outputTokens;
-        tpsMs += ev.tpsDurationMs;
+      if (!isAuxiliaryEvent(ev) && ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
         if (ev.tps > peakTps && ev.tps < 5000) peakTps = ev.tps;
       }
       if (ev.ttftMs != null && ev.ttftMs > 0) { ttftSum += ev.ttftMs; ttftCount++; }
     }
-    const lastEv = mainEvents[mainEvents.length - 1] || events[events.length - 1] || null;
-    const promptTot = totalIn + totalCache;
+    const lastEv = lastWithTps || mainEvents[mainEvents.length - 1] || events[events.length - 1] || null;
+    const promptTot = totalIn + totalCache + totalCacheWrite;
     const recentSpeedSeries = mainEvents
-      .filter(e => e.tps != null && e.tps > 0 && e.tps < 5000)
+      .map((e, i) => ({ ev: e, idx: i + 1 }))
+      .filter(x => x.ev.tps != null && x.ev.tps > 0 && x.ev.tps < 5000 && (x.ev.outputTokens || 0) >= 20)
       .slice(-14)
-      .map((e, i) => ({
-        idx: i + 1,
+      .map(({ ev: e, idx }) => ({
+        idx,
         tps: e.tps,
         outputTokens: e.outputTokens || 0,
         thinkingTokens: e.reasoningTokens || 0,
         ttftMs: e.ttftMs ?? null,
         durationMs: e.durationMs ?? null,
+        tpsDurationMs: e.tpsDurationMs ?? null,
         streamed: Boolean(e.streamed),
         model: e.displayModel || e.rawModel || e.model || "",
         ts: e.ts || 0,
       }));
     return {
       sessionKey,
-      sessionId: rawId || null,
+      sessionId: mirasimSessionId || null,
+      nativeSessionId: nativeSessionId || null,
       agent,
       projectName,
       turns,
       stepCount,
       toolCalls,
       tps: lastWithTps?.tps ?? null,
-      avgTps: tpsMs > 0 ? Number((tpsOut * 1000 / tpsMs).toFixed(1)) : null,
+      avgTps: speedSummary.avgTps,
+      avgTpsMode: speedSummary.mode,
       peakTps: robustPeakTps(mainEvents) ?? (peakTps > 0 ? Number(peakTps.toFixed(1)) : null),
       avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
       latestOutputTokens: lastEv?.outputTokens ?? null,
       latestTtftMs: lastEv?.ttftMs ?? null,
-      latestTpsMode: lastWithTps?.streamed ? "stream" : "whole",
-      totalTokens: totalIn + totalCache + totalOut,
+      latestTpsMode: lastWithTps ? (lastWithTps.streamed ? "stream" : "whole") : null,
+      totalTokens: totalIn + totalCache + totalCacheWrite + totalOut,
       totalOutputTokens: totalOut,
       totalInputTokens: totalIn,
       totalCacheReadTokens: totalCache,
+      totalCacheWriteTokens: totalCacheWrite,
       thinkingTokens: totalThinking,
       thinkingPct: totalOut > 0 && totalThinking > 0 ? Math.min(100, Math.round((totalThinking * 100) / totalOut)) : null,
       cacheHitRate: promptTot > 0 ? Number((totalCache * 100 / promptTot).toFixed(1)) : null,
