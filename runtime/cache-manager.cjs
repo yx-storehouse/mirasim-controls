@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
 const KIT_VERSION = '4.8.3';
-const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui-v5'];
+const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui-v6'];
 const PATCH_MARKER = 'mirasim-speed-picker:';
 const VERSION = /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/;
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');

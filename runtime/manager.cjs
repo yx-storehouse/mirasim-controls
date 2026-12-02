@@ -5,7 +5,7 @@ const os = require('node:os');
 const cacheModule = require('./cache-manager.cjs');
 const { createBundledManager } = require('./bundled-manager.cjs');
 const KIT_VERSION = '4.8.3';
-const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui-v5'];
+const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui-v6'];
 
 function compareVersion(a, b) {
   const aa = a.split('-'), bb = b.split('-');

@@ -12,11 +12,11 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "1fd8e1401a28c6ae72620960bf8225fe101e9c0d9798be91e71b7e49f12bba89"
+      "sha256": "2b08d87abf086e8ca1bf11f410b23573c14a36ecf74bdc69f448ab8e49ea095d"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "42bf30a32a1d8593754a43c21f0b3ee3d3e91a5c145a59921a5eefeb87f40b67"
+      "sha256": "5866eff67497656e5d8820124b67d6b0c4bef5b42708a9d0597cec6c3be806a2"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "2f6854484e8437a8319c39cffe9e2dcb57df2cefee87727c2915afeb619eda89"
+      "sha256": "2dabe877886687d82baf731905a2843bd51d07f37654d7f1cad526bfacb6b570"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -64,7 +64,7 @@
     },
     {
       "path": "runtime/powertools-ui.template.js",
-      "sha256": "df70a56d1008c5cc738284006548d6f295523d6a01d27e4e7df82027873438fa"
+      "sha256": "38d0d4248346137f327bb417b229431c0d7c9de518916c4626f27bd8bfac72d6"
     },
     {
       "path": "runtime/run.ps1",

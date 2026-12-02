@@ -3735,7 +3735,7 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
 
   return jsx.jsxs("div", {
     className: "mpt-composer-group",
-    "data-mirasim-powertools": "v5",
+    "data-mirasim-powertools": "v6",
     children: [
       jsx.jsx(MirasimPowertoolsBeamV1, {
         composerRef,

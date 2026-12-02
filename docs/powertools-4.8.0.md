@@ -1,6 +1,6 @@
 # Mirasim Powertools 4.8.0 — 原生主题视觉重构与 WebGL 流光边框
 
-版本：`4.8.3`（feature 标识：`powertools-ui-v5`）  
+版本：`4.8.3`（feature 标识：`powertools-ui-v6`）  
 兼容范围：Mirasim `0.0.842` / `0.0.854` / `0.0.856` / `0.0.857` / `0.0.859`（ABI 255 / 257 / 259）
 
 ### 4.8.3 修复（TPS 统计全面纠偏与实时性修复）
