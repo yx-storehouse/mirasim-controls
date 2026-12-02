@@ -6,6 +6,7 @@ const MirasimPowertoolsBusV1 = (() => {
   const state = {
     open: false,
     tab: "overview",
+    drillFilter: null,
     settings: {
       workingBeam: { enabled: true, palette: "gemini", speed: 100 },
       composerTps: { enabled: true, tone: "semantic" },
@@ -32,9 +33,10 @@ const MirasimPowertoolsBusV1 = (() => {
     };
   }
   function isOwner(id) { return state.owners[0] === id; }
-  function openModal(tab) {
+  function openModal(tab, drillFilter) {
     state.open = true;
     if (tab) state.tab = tab;
+    if (drillFilter !== undefined) state.drillFilter = drillFilter;
     emit();
   }
   function closeModal() {
@@ -44,6 +46,10 @@ const MirasimPowertoolsBusV1 = (() => {
   }
   function setTab(tab) {
     state.tab = tab;
+    emit();
+  }
+  function setDrillFilter(drillFilter) {
+    state.drillFilter = drillFilter;
     emit();
   }
   function rpc(client, action, params = {}, timeoutMs = 20000) {
@@ -100,23 +106,309 @@ const MirasimPowertoolsBusV1 = (() => {
       }
     }, true);
   }
-  const bus = { state, subscribe, emit, openModal, closeModal, setTab, rpc, ensureSettings, updateSettings, registerOwner, isOwner };
+  const bus = { state, subscribe, emit, openModal, closeModal, setTab, setDrillFilter, rpc, ensureSettings, updateSettings, registerOwner, isOwner };
   g.__mirasimPowertoolsBusV1 = bus;
   return bus;
 })();
 
 const MIRASIM_POWERTOOLS_PALETTES = {
-  gemini: { label: "Gemini", stops: ["#4285F4", "#8B5CF6", "#EC4899", "#34A853"] },
-  cyan: { label: "赛博青", stops: ["#06B6D4", "#3B82F6", "#6366F1", "#22D3EE"] },
-  emerald: { label: "翡翠绿", stops: ["#10B981", "#34D399", "#06B6D4", "#22C55E"] },
-  sunset: { label: "日落橙", stops: ["#F97316", "#EC4899", "#8B5CF6", "#F59E0B"] },
-  rainbow: { label: "极光彩", stops: ["#3B82F6", "#10B981", "#F59E0B", "#EC4899"] },
+  gemini: {
+    label: "Gemini",
+    stops: ["#4285F4", "#9B72CB", "#EA4335", "#FA8C32", "#FBBC05", "#34A853"],
+    rgba: [
+      [0.26, 0.52, 0.96, 1],
+      [0.61, 0.45, 0.80, 1],
+      [0.92, 0.26, 0.21, 1],
+      [0.98, 0.55, 0.20, 1],
+      [0.98, 0.74, 0.02, 1],
+      [0.20, 0.66, 0.33, 1],
+    ],
+  },
+  aurora: {
+    label: "极光 Aurora",
+    stops: ["#29E09E", "#26BDFA", "#7561FA", "#DB70FA"],
+    rgba: [
+      [0.16, 0.88, 0.62, 1],
+      [0.15, 0.74, 0.98, 1],
+      [0.46, 0.38, 0.98, 1],
+      [0.86, 0.44, 0.98, 1],
+    ],
+  },
+  colorful: {
+    label: "炫彩 Colorful",
+    stops: ["#33D170", "#2E94F2", "#AD57F2", "#FA57A3", "#FA9E38"],
+    rgba: [
+      [0.20, 0.82, 0.44, 1],
+      [0.18, 0.58, 0.95, 1],
+      [0.68, 0.34, 0.95, 1],
+      [0.98, 0.34, 0.64, 1],
+      [0.98, 0.62, 0.22, 1],
+    ],
+  },
+  neon: {
+    label: "霓虹 Neon",
+    stops: ["#00D6FA", "#4766FF", "#D133FA", "#FA3394"],
+    rgba: [
+      [0.00, 0.84, 0.98, 1],
+      [0.28, 0.40, 1.00, 1],
+      [0.82, 0.20, 0.98, 1],
+      [0.98, 0.20, 0.58, 1],
+    ],
+  },
+  accent: {
+    label: "跟随主题",
+    stops: ["#3B69CF", "#5B87E8", "#7DA3F5", "#3B69CF"],
+    rgba: null,
+  },
 };
 
+const MPT_BEAM_VERT_SRC = "attribute vec2 a_pos;void main(){gl_Position=vec4(a_pos,0.0,1.0);}";
+const MPT_BEAM_FRAG_SRC = `
+precision highp float;
+const float PI = 3.14159265359;
+uniform vec2 u_res;
+uniform float u_dpr;
+uniform vec2 u_size;
+uniform float u_pad;
+uniform float u_radius;
+uniform float u_phase;
+uniform float u_arc;
+uniform float u_glow;
+uniform float u_intensity;
+uniform float u_fade;
+uniform float u_dark;
+uniform vec4 u_colors[8];
+uniform int u_count;
+float sdRoundedBox(vec2 p, vec2 hs, float r) {
+  vec2 q = abs(p) - (hs - r);
+  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+float perimeterParam(vec2 p, vec2 hs, float r) {
+  vec2 ih = max(hs - r, vec2(0.0));
+  float q = PI * r * 0.5;
+  float L = 4.0 * ih.x + 4.0 * ih.y + 4.0 * q;
+  float baseBL = ih.y + q + 2.0 * ih.x;
+  float baseL = baseBL + q;
+  float baseTL = baseL + 2.0 * ih.y;
+  float baseTR = baseTL + q + 2.0 * ih.x;
+  vec2 ap = abs(p);
+  float s;
+  if (ap.x > ih.x && ap.y > ih.y) {
+    vec2 v = ap - ih;
+    float ang = atan(v.y, v.x);
+    if (p.x >= 0.0 && p.y >= 0.0) s = ih.y + r * ang;
+    else if (p.x < 0.0 && p.y >= 0.0) s = baseBL + r * (PI * 0.5 - ang);
+    else if (p.x < 0.0) s = baseTL + r * ang;
+    else s = baseTR + r * (PI * 0.5 - ang);
+  } else if ((hs.x - ap.x) < (hs.y - ap.y)) {
+    if (p.x >= 0.0) s = p.y >= 0.0 ? p.y : L + p.y;
+    else s = baseL + (ih.y - p.y);
+  } else {
+    if (p.y >= 0.0) s = ih.y + q + (ih.x - p.x);
+    else s = baseTL + q + (p.x + ih.x);
+  }
+  return fract(s / max(L, 0.001));
+}
+vec4 getColor(int idx) {
+  if (idx <= 0) return u_colors[0];
+  if (idx == 1) return u_colors[1];
+  if (idx == 2) return u_colors[2];
+  if (idx == 3) return u_colors[3];
+  if (idx == 4) return u_colors[4];
+  if (idx == 5) return u_colors[5];
+  if (idx == 6) return u_colors[6];
+  return u_colors[7];
+}
+vec4 samplePalette(float t) {
+  if (u_count <= 1) return u_colors[0];
+  float x = clamp(t, 0.0, 1.0) * float(u_count - 1);
+  int i = int(floor(x));
+  if (i > u_count - 2) i = u_count - 2;
+  float f = x - float(i);
+  return mix(getColor(i), getColor(i + 1), f);
+}
+vec2 boundaryPoint(float s, vec2 hs, float r) {
+  vec2 ih = max(hs - r, vec2(0.0));
+  float q = PI * r * 0.5;
+  float L = 4.0 * ih.x + 4.0 * ih.y + 4.0 * q;
+  float rr = max(r, 0.001);
+  s = s - L * floor(s / max(L, 0.001));
+  float l = ih.y;
+  if (s < l) return vec2(hs.x, s); s -= l;
+  l = q; if (s < l) { float a = s / rr; return vec2(ih.x, ih.y) + r * vec2(cos(a), sin(a)); } s -= l;
+  l = 2.0 * ih.x; if (s < l) return vec2(ih.x - s, hs.y); s -= l;
+  l = q; if (s < l) { float a = PI * 0.5 + s / rr; return vec2(-ih.x, ih.y) + r * vec2(cos(a), sin(a)); } s -= l;
+  l = 2.0 * ih.y; if (s < l) return vec2(-hs.x, ih.y - s); s -= l;
+  l = q; if (s < l) { float a = PI + s / rr; return vec2(-ih.x, -ih.y) + r * vec2(cos(a), sin(a)); } s -= l;
+  l = 2.0 * ih.x; if (s < l) return vec2(-ih.x + s, -hs.y); s -= l;
+  l = q; if (s < l) { float a = PI * 1.5 + s / rr; return vec2(ih.x, -ih.y) + r * vec2(cos(a), sin(a)); } s -= l;
+  return vec2(hs.x, -ih.y + s);
+}
+vec4 orbitGlowBlobs(vec2 p, float distIn, vec2 hs, float r, float sigmaBase) {
+  vec2 ih = max(hs - r, vec2(0.0));
+  float q = PI * r * 0.5;
+  float L = 4.0 * ih.x + 4.0 * ih.y + 4.0 * q;
+  float delta = u_arc * L / 48.0;
+  float sigma = max(sigmaBase, 0.72 * delta);
+  if (distIn > 3.0 * sigma) return vec4(0.0);
+  float inv2s2 = 0.5 / (sigma * sigma);
+  float norm = delta / (sigma * 2.50663);
+  float start = 1.0 - u_arc;
+  vec4 acc = vec4(0.0);
+  for (int k = 0; k < 48; k++) {
+    float t = (float(k) + 0.5) / 48.0;
+    float sp = fract(start + t * u_arc + u_phase);
+    vec2 pt = boundaryPoint(sp * L, hs, r);
+    vec2 dv = p - pt;
+    float g = exp(-dot(dv, dv) * inv2s2);
+    if (g < 0.003) continue;
+    float bell = pow(sin(PI * t), 1.6);
+    vec4 c4 = samplePalette(t);
+    float v = g * norm * bell * clamp(c4.a, 0.0, 1.0);
+    acc += vec4(c4.rgb * v, v);
+  }
+  return acc;
+}
+void main() {
+  if (u_fade <= 0.001) { gl_FragColor = vec4(0.0); return; }
+  vec2 pos = vec2(gl_FragCoord.x, u_res.y - gl_FragCoord.y) / u_dpr;
+  vec2 hs = u_size * 0.5;
+  float r = min(u_radius, min(hs.x, hs.y));
+  vec2 p = pos - (vec2(u_pad) + hs);
+  float sd = sdRoundedBox(p, hs, r);
+  if (sd > u_pad) { gl_FragColor = vec4(0.0); return; }
+  float distIn = max(0.0, -sd);
+  float outsideMask = 1.0 - smoothstep(0.0, 4.4, max(0.0, sd));
+  float insideMask = smoothstep(2.4, -0.4, sd);
+  vec4 acc = vec4(0.0);
+  float aParam = perimeterParam(p, hs, r);
+  float tt = (fract(aParam - u_phase) - (1.0 - u_arc)) / u_arc;
+  if (tt >= 0.0) {
+    float profile = pow(sin(PI * clamp(tt, 0.0, 1.0)), 1.2);
+    float crispBoost = mix(1.12, 1.0, u_dark);
+    float crisp = crispBoost * (1.0 - smoothstep(0.45, 2.05, abs(sd))) * smoothstep(2.1, -0.2, sd);
+    float haloWt = mix(0.46, 0.62, u_dark);
+    float halo = haloWt * exp(-distIn / max(u_glow * 0.14, 0.7)) * outsideMask;
+    vec4 c4 = samplePalette(tt);
+    float w = (crisp + halo) * profile * clamp(c4.a, 0.0, 1.0);
+    acc += vec4(c4.rgb * w, w);
+  }
+  vec4 blobs = orbitGlowBlobs(p, distIn, hs, r, max(u_glow, 0.001) * 0.72);
+  float blobGain = mix(0.32, 0.54, u_dark) * max(insideMask, 0.24 * outsideMask);
+  acc += blobGain * blobs;
+  float total = acc.a;
+  if (total <= 0.0001) { gl_FragColor = vec4(0.0); return; }
+  vec3 rgb = acc.rgb / total;
+  float alpha = clamp(total * u_intensity * u_fade, 0.0, 1.0);
+  gl_FragColor = vec4(rgb * alpha, alpha);
+}
+`;
+
+let mptAccentCanvasCtx = null;
+let mptAccentProbeEl = null;
+
+function mptIsDarkMode() {
+  try {
+    const doc = document.documentElement;
+    if (!doc) return false;
+    if (doc.getAttribute?.("data-theme") === "dark") return true;
+    if (doc.classList?.contains?.("dark")) return true;
+    const cs = typeof getComputedStyle === "function" ? getComputedStyle(doc) : null;
+    if (cs?.colorScheme?.includes?.("dark")) return true;
+  } catch {}
+  return false;
+}
+
+function mptResolveAccentRgb() {
+  try {
+    if (typeof document === "undefined" || typeof document.createElement !== "function") return [0.23, 0.41, 0.81];
+    if (!mptAccentCanvasCtx) {
+      const c = document.createElement("canvas");
+      c.width = 1; c.height = 1;
+      mptAccentCanvasCtx = c.getContext?.("2d", { willReadFrequently: true }) || null;
+    }
+    const readRgb = str => {
+      if (!mptAccentCanvasCtx || !str) return null;
+      mptAccentCanvasCtx.clearRect(0, 0, 1, 1);
+      mptAccentCanvasCtx.fillStyle = "rgba(0,0,0,0)";
+      mptAccentCanvasCtx.fillStyle = str;
+      mptAccentCanvasCtx.fillRect(0, 0, 1, 1);
+      const d = mptAccentCanvasCtx.getImageData(0, 0, 1, 1).data;
+      return d[3] > 0 ? [d[0] / 255, d[1] / 255, d[2] / 255] : null;
+    };
+    if (!mptAccentProbeEl || mptAccentProbeEl.isConnected === false) {
+      const el = document.createElement("span");
+      el.setAttribute?.("aria-hidden", "true");
+      el.style.cssText = "position:fixed;left:-9999px;top:-9999px;color:var(--brand-cta,var(--accent,#3b69cf));pointer-events:none;visibility:hidden";
+      (document.head || document.body)?.append?.(el);
+      mptAccentProbeEl = el;
+    }
+    const color = typeof getComputedStyle === "function" ? getComputedStyle(mptAccentProbeEl).color : "";
+    const parsed = readRgb(color);
+    if (parsed) return parsed;
+  } catch {}
+  return [0.23, 0.41, 0.81];
+}
+
+function mptResolveBeamRgba(paletteKey) {
+  if (paletteKey === "accent") {
+    const [r, g, b] = mptResolveAccentRgb();
+    const hi = [Math.min(1, r * 1.18 + 0.14), Math.min(1, g * 1.18 + 0.14), Math.min(1, b * 1.18 + 0.14)];
+    return [[r, g, b, 0.35], [r, g, b, 1], [hi[0], hi[1], hi[2], 1], [r, g, b, 0.35]];
+  }
+  const entry = MIRASIM_POWERTOOLS_PALETTES[paletteKey] || MIRASIM_POWERTOOLS_PALETTES.gemini;
+  return entry.rgba || MIRASIM_POWERTOOLS_PALETTES.gemini.rgba;
+}
+
+function mptInitBeamGl(canvas) {
+  try {
+    const gl = canvas.getContext?.("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: false })
+      || canvas.getContext?.("experimental-webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false });
+    if (!gl) return null;
+    const compile = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) { gl.deleteShader(sh); return null; }
+      return sh;
+    };
+    const vs = compile(gl.VERTEX_SHADER, MPT_BEAM_VERT_SRC);
+    const fs = compile(gl.FRAGMENT_SHADER, MPT_BEAM_FRAG_SRC);
+    if (!vs || !fs) { if (vs) gl.deleteShader(vs); if (fs) gl.deleteShader(fs); return null; }
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); return null; }
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const loc = gl.getAttribLocation(prog, "a_pos");
+    gl.enableVertexAttribArray(loc);
+    gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+    gl.useProgram(prog);
+    const u = name => gl.getUniformLocation(prog, name);
+    return {
+      gl, prog, buf,
+      loc: {
+        res: u("u_res"), dpr: u("u_dpr"), size: u("u_size"), pad: u("u_pad"), radius: u("u_radius"),
+        phase: u("u_phase"), arc: u("u_arc"), glow: u("u_glow"), intensity: u("u_intensity"),
+        fade: u("u_fade"), dark: u("u_dark"), colors: u("u_colors[0]"), count: u("u_count"),
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 function mirasimPowertoolsEnsureStyle() {
-  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v1")) return;
+  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v3")) return;
+  const old = document.getElementById("mirasim-powertools-style-v1");
+  if (old) old.remove();
   const style = document.createElement("style");
-  style.id = "mirasim-powertools-style-v1";
+  style.id = "mirasim-powertools-style-v3";
   style.textContent = `
 @keyframes mpt-beam-dash {
   from { stroke-dashoffset: 100; }
@@ -126,23 +418,31 @@ function mirasimPowertoolsEnsureStyle() {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: .45; transform: scale(.82); }
 }
-@keyframes mpt-spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+@keyframes mpt-pop-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.mpt-beam-svg {
+@keyframes mpt-sheet-in {
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+/* Composer Working Beam (exact outer-border aligned WebGL canvas + SVG fallback) */
+.mpt-beam-canvas, .mpt-beam-svg {
   position: absolute;
-  inset: -1.5px;
-  width: calc(100% + 3px);
-  height: calc(100% + 3px);
   pointer-events: none;
   z-index: 6;
+  display: block;
+}
+.mpt-beam-svg {
   overflow: visible;
   transition: opacity 260ms ease;
 }
 .mpt-beam-stroke {
-  animation: mpt-beam-dash var(--mpt-beam-dur, 2.6s) linear infinite;
+  animation: mpt-beam-dash var(--mpt-beam-dur, 2.8s) linear infinite;
 }
+
+/* Composer Inline Controls */
 .mpt-composer-group {
   display: inline-flex;
   align-items: center;
@@ -159,395 +459,1016 @@ function mirasimPowertoolsEnsureStyle() {
   border-radius: 7px;
   border: 1px solid transparent;
   background: transparent;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   line-height: 1;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
-  color: var(--composer-ink-quiet, #64748b);
+  color: var(--composer-ink-quiet, var(--th-fg-4, #64748b));
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
-.mpt-pill:hover {
-  background: var(--layer-hover, rgba(128,128,128,0.12));
-  color: var(--fg-1, inherit);
+.mpt-pill:hover, .mpt-pill[aria-expanded="true"] {
+  background: var(--layer-hover, rgba(128,128,128,0.10));
+  color: var(--th-fg, inherit);
 }
 .mpt-live-dot {
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #22c55e;
+  background: var(--th-ok-dot, #16a34a);
   animation: mpt-pulse 1.2s ease-in-out infinite;
   flex-shrink: 0;
 }
+
+/* Session Stats Popover (matches agy-powertools Screenshots 1 & 2, native Mirasim palette) */
 .mpt-popover {
+  --mpt-bg: var(--surface-0, #ffffff);
+  --mpt-bg-sub: var(--surface-1, #f7f7f8);
+  --mpt-card: var(--th-panel, var(--surface-2, #ffffff));
+  --mpt-dropdown: var(--th-dropdown, var(--surface-elev, var(--th-panel, #ffffff)));
+  --mpt-border: var(--edge-subtle, rgba(24,24,27,0.10));
+  --mpt-border-default: var(--edge-default, rgba(24,24,27,0.16));
+  --mpt-ink: var(--th-fg, #18181b);
+  --mpt-ink-2: var(--th-fg-2, #27272a);
+  --mpt-muted: var(--th-fg-5, var(--th-fg-4, #71717a));
+  --mpt-accent: var(--brand-cta, #3b69cf);
+  --mpt-ok: var(--th-ok, #38945f);
+  --mpt-err: var(--th-err, #b93636);
   position: fixed;
-  z-index: 99980;
-  width: 268px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  border: 1px solid var(--edge-strong, rgba(128,128,128,0.22));
-  background: var(--th-dropdown, var(--color-panel, #ffffff));
-  color: var(--fg-1, #0f172a);
-  box-shadow: 0 10px 30px rgba(0,0,0,0.2), 0 2px 8px rgba(0,0,0,0.08);
+  z-index: 99985;
+  width: 286px;
+  padding: 12px 14px 11px;
+  border-radius: 14px;
+  border: 1px solid var(--mpt-border-default);
+  background: var(--mpt-dropdown);
+  color: var(--mpt-ink);
+  box-shadow: var(--elev-2, 0 14px 34px -10px rgba(0,0,0,0.22), 0 2px 8px rgba(0,0,0,0.08));
+  font-size: 12.5px;
+  line-height: 1.4;
+  animation: mpt-pop-in 150ms cubic-bezier(.22,1,.36,1);
+  user-select: text;
+}
+.mpt-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.mpt-pop-title {
   font-size: 12px;
-  pointer-events: none;
+  font-weight: 500;
+  color: var(--mpt-muted);
+}
+.mpt-pop-dash-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--mpt-border);
+  background: var(--mpt-bg-sub);
+  color: var(--mpt-ink-2);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.mpt-pop-dash-btn:hover {
+  border-color: color-mix(in srgb, var(--mpt-accent) 40%, var(--mpt-border));
+  color: var(--mpt-accent);
+  background: color-mix(in srgb, var(--mpt-accent) 8%, var(--mpt-card));
 }
 .mpt-pop-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 3px 0;
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 12.5px;
 }
-.mpt-pop-k { color: var(--fg-4, #64748b); }
-.mpt-pop-v { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; font-weight: 500; }
+.mpt-pop-row.indent .mpt-pop-k {
+  padding-left: 12px;
+  font-size: 12px;
+}
+.mpt-pop-k {
+  color: var(--mpt-muted);
+  white-space: nowrap;
+}
+.mpt-pop-v {
+  color: var(--mpt-ink);
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  text-align: right;
+  white-space: nowrap;
+}
+.mpt-pop-divider {
+  height: 1px;
+  margin: 7px 0;
+  background: var(--mpt-border);
+}
+.mpt-pop-more-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 0 3px;
+  border: 0;
+  background: transparent;
+  color: var(--mpt-ink);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.mpt-pop-more-btn:hover { color: var(--mpt-accent); }
 
-/* Full Powertools Dashboard Modal */
+/* Throughput Sparkline Inset Card inside Session Popover */
+.mpt-spark-card {
+  margin: 7px 0 8px;
+  padding: 8px 10px 7px;
+  border-radius: 10px;
+  border: 1px solid var(--mpt-border);
+  background: color-mix(in srgb, var(--mpt-bg-sub) 75%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.mpt-spark-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  line-height: 1.35;
+  font-variant-numeric: tabular-nums;
+  min-height: 15px;
+}
+.mpt-spark-title { color: var(--mpt-muted); white-space: nowrap; }
+.mpt-spark-meta { color: var(--mpt-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mpt-spark-meta strong { color: var(--mpt-ink); font-weight: 600; }
+.mpt-spark-svg {
+  width: 100%;
+  height: 44px;
+  display: block;
+  overflow: visible;
+  cursor: crosshair;
+}
+.mpt-spark-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 5px;
+  border-top: 1px solid color-mix(in srgb, var(--mpt-border) 80%, transparent);
+  font-size: 10.5px;
+  color: var(--mpt-muted);
+  font-variant-numeric: tabular-nums;
+}
+.mpt-spark-foot-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.mpt-spark-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--mpt-ink) 7%, transparent);
+  color: var(--mpt-ink-2);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+/* Full Powertools Dashboard (Native Mirasim Surface Palette) */
 .mpt-backdrop {
-  --mpt-bg: #f6f8fb;
-  --mpt-card: #ffffff;
-  --mpt-card-alt: #f1f5f9;
-  --mpt-border: #e5e9f0;
-  --mpt-border-strong: #d5dce6;
-  --mpt-ink: #0f172a;
-  --mpt-ink-2: #334155;
-  --mpt-muted: #64748b;
-  --mpt-accent: #2563eb;
-  --mpt-accent-soft: #eff6ff;
-  --mpt-green: #16a34a;
-  --mpt-red: #dc2626;
-  --mpt-amber: #d97706;
-  --mpt-heat-0: #eef2f7;
-  --mpt-heat-1: #dbeafe;
-  --mpt-heat-2: #93c5fd;
-  --mpt-heat-3: #3b82f6;
-  --mpt-heat-4: #1d4ed8;
-  --mpt-slot-empty: #e8ecf2;
+  --mpt-bg: var(--surface-0, #ffffff);
+  --mpt-bg-sub: var(--surface-1, #f7f7f8);
+  --mpt-card: var(--th-panel, var(--surface-2, #ffffff));
+  --mpt-card-alt: var(--th-panel-alt, var(--surface-1, #fafafa));
+  --mpt-card-hover: var(--th-panel-h, var(--surface-3, #f5f5f6));
+  --mpt-control: var(--th-control-bg, var(--th-panel, #ffffff));
+  --mpt-control-h: var(--th-control-bg-h, var(--th-panel-h, #f5f5f6));
+  --mpt-border: var(--edge-subtle, rgba(24,24,27,0.10));
+  --mpt-border-default: var(--edge-default, rgba(24,24,27,0.15));
+  --mpt-border-strong: var(--edge-strong, rgba(24,24,27,0.24));
+  --mpt-border-faint: var(--edge-faint, rgba(24,24,27,0.06));
+  --mpt-ink: var(--th-fg, #18181b);
+  --mpt-ink-2: var(--th-fg-2, #27272a);
+  --mpt-ink-3: var(--th-fg-3, #3f3f46);
+  --mpt-muted: var(--th-fg-5, var(--th-fg-4, #71717a));
+  --mpt-faint: var(--th-fg-faint, #8f8f95);
+  --mpt-accent: var(--brand-cta, #3b69cf);
+  --mpt-ok: var(--th-ok, #38945f);
+  --mpt-ok-dot: var(--th-ok-dot, #16a34a);
+  --mpt-warn: var(--th-warn, #a88300);
+  --mpt-err: var(--th-err, #b93636);
+  --mpt-err-dot: var(--th-err-dot, #dc514e);
+  --mpt-slot-empty: color-mix(in srgb, var(--mpt-ink) 6%, var(--mpt-bg-sub));
   position: fixed;
   inset: 0;
   z-index: 99990;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 20px;
-  background: rgba(15, 23, 42, 0.45);
+  padding: 18px;
+  background: var(--th-overlay, rgba(24, 24, 27, 0.36));
   backdrop-filter: blur(4px);
-}
-html[data-theme="dark"] .mpt-backdrop {
-  --mpt-bg: #14161a;
-  --mpt-card: #1c1f26;
-  --mpt-card-alt: #252932;
-  --mpt-border: rgba(255,255,255,0.08);
-  --mpt-border-strong: rgba(255,255,255,0.16);
-  --mpt-ink: #f1f5f9;
-  --mpt-ink-2: #cbd5e1;
-  --mpt-muted: #94a3b8;
-  --mpt-accent: #60a5fa;
-  --mpt-accent-soft: rgba(59,130,246,0.16);
-  --mpt-green: #4ade80;
-  --mpt-red: #f87171;
-  --mpt-amber: #fbbf24;
-  --mpt-heat-0: rgba(255,255,255,0.05);
-  --mpt-heat-1: rgba(59,130,246,0.22);
-  --mpt-heat-2: rgba(59,130,246,0.45);
-  --mpt-heat-3: rgba(59,130,246,0.72);
-  --mpt-heat-4: #3b82f6;
-  --mpt-slot-empty: rgba(255,255,255,0.07);
 }
 .mpt-modal {
   width: min(1140px, 95vw);
-  height: min(860px, 90vh);
-  display: flex;
-  flex-direction: column;
+  height: min(880px, 92vh);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
   border-radius: 16px;
-  border: 1px solid var(--mpt-border-strong);
+  border: 1px solid var(--mpt-border-default);
   background: var(--mpt-bg);
   color: var(--mpt-ink);
-  box-shadow: 0 24px 64px rgba(0,0,0,0.32);
+  box-shadow: var(--elev-2, 0 24px 64px -16px rgba(0,0,0,0.28));
   overflow: hidden;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  animation: mpt-sheet-in 160ms cubic-bezier(.22,1,.36,1);
+  font-family: inherit;
+}
+
+/* Header sitting cleanly directly on Mirasim surface-0 canvas */
+.mpt-header-wrap {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 16px 24px 12px;
+  background: var(--mpt-bg);
+  border-bottom: 1px solid transparent;
+  transition: border-color 140ms ease;
+}
+.mpt-header-wrap[data-scrolled="true"] {
+  border-bottom-color: var(--mpt-border);
 }
 .mpt-header {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 14px 20px;
-  background: var(--mpt-card);
-  border-bottom: 1px solid var(--mpt-border);
-  flex-shrink: 0;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.mpt-modal[data-tab="requests"] .mpt-header,
+.mpt-modal[data-tab="errors"] .mpt-header {
+  max-width: 1040px;
 }
 .mpt-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  font-size: 17px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.25;
+  color: var(--mpt-ink);
 }
 .mpt-brand-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--mpt-accent-soft);
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--mpt-accent) 12%, var(--mpt-card));
   color: var(--mpt-accent);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+.mpt-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.mpt-tabs {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  border: 1px solid var(--mpt-border);
+  border-radius: 9999px;
+  padding: 3px;
+  gap: 2px;
+  background: color-mix(in srgb, var(--mpt-bg-sub) 68%, transparent);
+  user-select: none;
+}
+.mpt-tab {
+  flex: none;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-}
-.mpt-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  border-radius: 999px;
-  background: var(--mpt-card-alt);
-  border: 1px solid var(--mpt-border);
-}
-.mpt-tab {
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 9999px;
   border: 0;
   background: transparent;
   color: var(--mpt-muted);
-  font-size: 12.5px;
-  font-weight: 500;
-  padding: 5px 13px;
-  border-radius: 999px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1;
   cursor: pointer;
-  transition: all 140ms ease;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
 }
-.mpt-tab:hover { color: var(--mpt-ink); }
-.mpt-tab[data-active="true"] {
-  background: var(--mpt-card);
+.mpt-tab:hover:not([aria-current="page"]) {
+  background: color-mix(in srgb, var(--mpt-ink) 5%, transparent);
   color: var(--mpt-ink);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.08);
-  font-weight: 600;
 }
-.mpt-icon-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: 999px;
+.mpt-tab[aria-current="page"] {
+  background: var(--mpt-card-hover);
+  color: var(--mpt-ink);
+  font-weight: 500;
+}
+.mpt-icon-circle {
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
   border: 1px solid var(--mpt-border);
-  background: var(--mpt-card);
-  color: var(--mpt-ink-2);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  background: var(--mpt-control);
+  color: var(--mpt-muted);
+  display: inline-grid;
+  place-items: center;
   cursor: pointer;
-  transition: background-color 140ms ease;
+  flex: none;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
-.mpt-icon-btn:hover { background: var(--mpt-card-alt); color: var(--mpt-ink); }
-.mpt-spin { animation: mpt-spin 0.8s linear infinite; }
+.mpt-icon-circle:hover {
+  background: var(--mpt-control-h);
+  color: var(--mpt-ink);
+  border-color: var(--mpt-border-default);
+}
+
+/* Main Scroll Canvas */
 .mpt-body {
-  flex: 1;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 0;
   overflow-y: auto;
-  padding: 18px 22px 24px;
+  overflow-x: hidden;
+  padding: 6px 24px 28px;
+  background: var(--mpt-bg);
+  scrollbar-gutter: stable;
+}
+.mpt-container {
+  width: 100%;
+  max-width: 920px;
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
+  min-width: 0;
 }
+.mpt-modal[data-tab="requests"] .mpt-container,
+.mpt-modal[data-tab="errors"] .mpt-container {
+  max-width: 1040px;
+}
+
+/* Filter Row & Controls */
 .mpt-filter-bar {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+.mpt-filter-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 .mpt-select {
-  height: 32px;
-  padding: 0 12px;
-  border-radius: 999px;
-  border: 1px solid var(--mpt-border-strong);
-  background: var(--mpt-card);
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  padding: 0 30px 0 13px;
+  border-radius: 9999px;
+  border: 1px solid var(--mpt-border-default);
+  background-color: var(--mpt-control);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%238f8f95' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
   color: var(--mpt-ink);
-  font-size: 12.5px;
-  font-weight: 500;
+  font: inherit;
+  font-size: 13px;
   outline: none;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.mpt-agent-pills {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
+.mpt-select:hover {
+  background-color: var(--mpt-control-h);
+  border-color: var(--mpt-border-strong);
 }
-.mpt-agent-pill {
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 999px;
-  border: 1px solid var(--mpt-border);
-  background: var(--mpt-card);
+.mpt-select-rect {
+  border-radius: 8px;
+}
+.mpt-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid var(--mpt-border-default);
+  background: var(--mpt-control);
   color: var(--mpt-muted);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
+  flex: 1;
+  min-width: 180px;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
-.mpt-agent-pill[data-active="true"] {
+.mpt-search:focus-within {
   border-color: var(--mpt-accent);
-  background: var(--mpt-accent-soft);
-  color: var(--mpt-accent);
-  font-weight: 600;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mpt-accent) 16%, transparent);
 }
-.mpt-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+.mpt-search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mpt-ink);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
 }
-@media (max-width: 820px) {
-  .mpt-kpi-grid { grid-template-columns: 1fr; }
+.mpt-search input::placeholder { color: var(--mpt-faint); }
+.mpt-window-note {
+  font-size: 12px;
+  color: var(--mpt-muted);
+  font-variant-numeric: tabular-nums;
 }
-.mpt-card {
-  background: var(--mpt-card);
+.mpt-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 9999px;
   border: 1px solid var(--mpt-border);
-  border-radius: 14px;
-  padding: 16px 18px;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+  background: color-mix(in srgb, var(--mpt-bg-sub) 75%, transparent);
+}
+.mpt-seg-btn {
+  height: 24px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--mpt-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.mpt-seg-btn:hover { color: var(--mpt-ink); }
+.mpt-seg-btn[aria-pressed="true"] {
+  background: var(--mpt-card-hover);
+  color: var(--mpt-ink);
+  font-weight: 500;
+}
+.mpt-active-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mpt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 6px 0 10px;
+  border-radius: 9999px;
+  font-size: 11.5px;
+  border: 1px solid color-mix(in srgb, var(--mpt-accent) 34%, var(--mpt-border));
+  background: color-mix(in srgb, var(--mpt-accent) 10%, var(--mpt-card));
+  color: var(--mpt-ink);
+}
+.mpt-chip-x {
+  width: 16px;
+  height: 16px;
+  border: 0;
+  border-radius: 9999px;
+  background: transparent;
+  color: var(--mpt-muted);
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  padding: 0;
+  font-size: 13px;
+  line-height: 1;
+}
+.mpt-chip-x:hover {
+  background: color-mix(in srgb, var(--mpt-ink) 10%, transparent);
+  color: var(--mpt-ink);
+}
+
+/* Cards */
+.mpt-card {
+  border: 1px solid var(--mpt-border);
+  border-radius: 12px;
+  background: var(--mpt-card);
+  overflow: hidden;
+  min-width: 0;
 }
 .mpt-card-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 12px;
+  padding: 14px 16px 10px;
+  flex-wrap: wrap;
 }
-.mpt-card-title {
-  font-size: 13px;
+.mpt-card-head h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--mpt-ink);
+}
+.mpt-muted {
+  color: var(--mpt-muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+/* 3 KPI Metric Cards (matches Screenshot 3 faint top-left accent wash + top-right icon badge) */
+.mpt-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 780px) {
+  .mpt-metrics { grid-template-columns: 1fr; }
+}
+.mpt-metric {
+  padding: 15px 16px 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--mpt-accent) 4.5%, var(--mpt-card)) 0%, var(--mpt-card) 48%);
+}
+.mpt-metric-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.mpt-metric-label {
+  font-size: 12.5px;
+  color: var(--mpt-muted);
+  font-weight: 400;
+}
+.mpt-metric-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: var(--mpt-accent);
+  background: color-mix(in srgb, var(--mpt-accent) 11%, var(--mpt-card));
+}
+.mpt-value {
+  font-size: 26px;
+  line-height: 1.2;
   font-weight: 600;
-  color: var(--mpt-ink-2);
-}
-.mpt-kpi-val {
-  font-size: 28px;
-  font-weight: 700;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
-  margin: 4px 0 6px;
+  color: var(--mpt-ink);
 }
-.mpt-kpi-sub {
+.mpt-metric-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   font-size: 12px;
   color: var(--mpt-muted);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  min-height: 36px;
 }
-.mpt-dot { width: 7px; height: 7px; border-radius: 999px; display: inline-block; margin-right: 4px; }
+.mpt-status-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.mpt-dot-ok { color: var(--mpt-ok); display: inline-flex; align-items: center; gap: 5px; }
+.mpt-dot-err { color: var(--mpt-err); display: inline-flex; align-items: center; gap: 5px; }
+.mpt-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+}
+.mpt-spark {
+  width: 100%;
+  height: 34px;
+  display: block;
+  margin-top: auto;
+}
+
+/* Heatmap (7 rows x 53 cols column-major, matching Screenshot 3) */
+.mpt-heat {
+  padding: 2px 16px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  overflow-x: auto;
+}
 .mpt-heat-grid {
   display: grid;
-  grid-template-columns: repeat(32, minmax(0, 1fr));
   gap: 4px;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(7px, 1fr);
+  min-width: 460px;
+  aspect-ratio: 53 / 7;
+  width: 100%;
 }
 .mpt-heat-cell {
-  aspect-ratio: 1;
-  min-height: 12px;
-  border-radius: 4px;
-  transition: transform 120ms ease;
+  border-radius: 3px;
+  min-width: 0;
+  min-height: 7px;
+  background: var(--mpt-slot-empty);
+  transition: transform 100ms ease;
 }
-.mpt-heat-cell:hover { transform: scale(1.18); }
+.mpt-heat-cell:hover { transform: scale(1.16); }
 .mpt-heat-axis {
   display: flex;
+  align-items: center;
   justify-content: space-between;
-  margin-top: 8px;
-  font-size: 11px;
+  min-width: 460px;
+  font-size: 10.5px;
   color: var(--mpt-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* Model Health Timeline (32 slots, matching Screenshot 3) */
+.mpt-health {
+  padding: 2px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 .mpt-health-row {
   display: grid;
-  grid-template-columns: 170px minmax(0, 1fr) 52px;
+  grid-template-columns: 150px minmax(0, 1fr) 44px;
   align-items: center;
   gap: 12px;
-  padding: 5px 0;
+  font-size: 12px;
 }
-.mpt-health-slots {
+.mpt-health-rail {
   display: grid;
-  grid-template-columns: repeat(28, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(32, minmax(0, 1fr));
+  gap: 3px;
 }
-.mpt-health-slot {
-  height: 18px;
-  border-radius: 4px;
+.mpt-health-cell {
+  height: 16px;
+  border-radius: 3px;
+  background: var(--mpt-slot-empty);
 }
-.mpt-donut-grid {
+.mpt-health-cell[data-s="ok"] { background: #5cb860; }
+.mpt-health-cell[data-s="err"] { background: #ef4444; }
+.mpt-health-cell[data-s="warn"] { background: #f59e0b; }
+
+/* Distribution Donuts (Token & Cost side-by-side) */
+.mpt-grid2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
-@media (max-width: 820px) {
-  .mpt-donut-grid { grid-template-columns: 1fr; }
+@media (max-width: 780px) {
+  .mpt-grid2 { grid-template-columns: 1fr; }
 }
-.mpt-donut-wrap {
-  display: flex;
+.mpt-dist-card {
+  padding: 2px 16px 16px;
+  display: grid;
+  grid-template-columns: 132px minmax(0, 1fr);
+  gap: 16px;
   align-items: center;
-  gap: 20px;
-}
-.mpt-legend {
-  flex: 1;
   min-width: 0;
+}
+.mpt-donut {
+  position: relative;
+  width: 132px;
+  max-width: 100%;
+  aspect-ratio: 1;
+  flex: none;
+}
+.mpt-donut-lg { width: 174px; }
+.mpt-donut svg { width: 100%; height: 100%; display: block; }
+.mpt-donut-total {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  pointer-events: none;
+  padding: 14px;
 }
-.mpt-legend-row {
+.mpt-donut-total strong {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  color: var(--mpt-ink);
+}
+.mpt-donut-lg .mpt-donut-total strong { font-size: 20px; }
+.mpt-donut-total span {
+  font-size: 11px;
+  color: var(--mpt-muted);
+  margin-top: 2px;
+  max-width: 90%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mpt-donut-seg {
+  fill: none;
+  cursor: pointer;
+  transition: opacity 140ms ease;
+}
+.mpt-donut-seg[data-dim="true"] { opacity: 0.25; }
+.mpt-dist-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.mpt-dist-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content 44px;
+  align-items: center;
+  column-gap: 10px;
+  font-size: 12.5px;
+  padding: 3px 6px;
+  margin: 0 -6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.mpt-dist-row:hover { background: var(--mpt-card-hover); }
+.mpt-dist-name {
   display: flex;
   align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--mpt-ink);
+}
+.mpt-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mpt-num {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Project Usage Breakdown (matches Screenshot 2!) */
+.mpt-projects {
+  padding: 4px 16px 16px;
+  display: grid;
+  grid-template-columns: minmax(190px, 232px) minmax(0, 1fr);
+  gap: 22px;
+  align-items: center;
+  min-width: 0;
+}
+@media (max-width: 780px) {
+  .mpt-projects { grid-template-columns: 1fr; }
+}
+.mpt-project-donut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.mpt-project-list {
+  display: flex;
+  flex-direction: column;
   gap: 8px;
+  min-width: 0;
+}
+.mpt-project-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 11px;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background: color-mix(in srgb, var(--mpt-bg-sub) 66%, transparent);
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.mpt-project-row:hover {
+  background: color-mix(in srgb, var(--mpt-bg-sub) 95%, transparent);
+  border-color: var(--mpt-border);
+}
+.mpt-project-row[data-selected="true"] {
+  border-color: color-mix(in srgb, var(--mpt-accent) 48%, var(--mpt-border));
+  background: color-mix(in srgb, var(--mpt-accent) 7%, var(--mpt-card));
+}
+.mpt-project-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   font-size: 12.5px;
+  min-width: 0;
+}
+.mpt-project-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 500;
+  color: var(--mpt-ink);
+}
+.mpt-project-share {
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--mpt-muted);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.mpt-project-stats {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.mpt-project-heat {
+  display: grid;
+  grid-template-columns: repeat(28, minmax(0, 1fr));
+  gap: 3px;
+  width: 100%;
+}
+.mpt-project-cell {
+  height: 11px;
+  border-radius: 2.5px;
+  background: var(--mpt-slot-empty);
+  min-width: 0;
+}
+.mpt-project-axis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--mpt-muted);
+  font-variant-numeric: tabular-nums;
+  padding: 2px 10px 0;
+}
+.mpt-drill-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--mpt-muted);
+  cursor: pointer;
+  padding: 0;
+  opacity: 0.55;
+  flex: none;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.mpt-drill-btn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--mpt-ink) 8%, transparent);
+  color: var(--mpt-ink);
+}
+
+/* Tables (Model Data & Request Events — matches Screenshots 2 & 5!) */
+.mpt-table-wrap {
+  overflow-x: auto;
+  max-width: 100%;
 }
 .mpt-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 12px;
+  text-align: left;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .mpt-table th {
-  text-align: left;
-  padding: 8px 10px;
+  padding: 9px 12px;
+  font-size: 12px;
+  font-weight: 400;
   color: var(--mpt-muted);
-  font-weight: 600;
   border-bottom: 1px solid var(--mpt-border);
   white-space: nowrap;
 }
 .mpt-table td {
-  padding: 8px 10px;
-  border-bottom: 1px solid var(--mpt-border);
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--mpt-border-faint);
   vertical-align: middle;
-  font-variant-numeric: tabular-nums;
+  color: var(--mpt-ink);
 }
-.mpt-table tr:hover td { background: var(--mpt-card-alt); }
+.mpt-table tbody tr:last-child td { border-bottom: 0; }
+.mpt-table tbody tr:hover td {
+  background: color-mix(in srgb, var(--mpt-bg-sub) 75%, transparent);
+}
+.mpt-table th.num, .mpt-table td.num { text-align: right; white-space: nowrap; }
+.mpt-cost-th {
+  text-decoration: underline dotted color-mix(in srgb, var(--mpt-muted) 65%, transparent);
+  text-underline-offset: 3px;
+  cursor: help;
+}
+.mpt-speed-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.3;
+}
+.mpt-speed-main { font-weight: 500; color: var(--mpt-ink); }
+.mpt-speed-sub { font-size: 11px; color: var(--mpt-muted); }
+.mpt-cache-hit[data-tone="high"] { color: var(--mpt-ok); font-weight: 500; }
+.mpt-cache-hit[data-tone="low"] { color: var(--mpt-warn); font-weight: 500; }
+.mpt-cache-hit[data-tone="drop"] { color: var(--mpt-err); font-weight: 600; }
+.mpt-cache-drop-row td {
+  background: color-mix(in srgb, var(--mpt-err) 6%, transparent);
+}
+.mpt-cache-drop-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--mpt-err) 14%, transparent);
+  color: var(--mpt-err);
+  margin-top: 2px;
+}
+
+/* Inputs, Buttons, Switches */
 .mpt-input {
-  height: 30px;
+  height: 32px;
   padding: 0 10px;
   border-radius: 8px;
-  border: 1px solid var(--mpt-border-strong);
-  background: var(--mpt-card);
+  border: 1px solid var(--mpt-border-default);
+  background: var(--mpt-control);
   color: var(--mpt-ink);
-  font-size: 12.5px;
+  font: inherit;
+  font-size: 13px;
   outline: none;
 }
+.mpt-input:focus {
+  border-color: var(--mpt-accent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--mpt-accent) 16%, transparent);
+}
 .mpt-btn {
-  height: 30px;
+  height: 32px;
   padding: 0 12px;
   border-radius: 8px;
-  border: 1px solid var(--mpt-border-strong);
-  background: var(--mpt-card);
+  border: 1px solid var(--mpt-border-default);
+  background: var(--mpt-control);
   color: var(--mpt-ink);
-  font-size: 12px;
+  font: inherit;
+  font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
-.mpt-btn:hover { background: var(--mpt-card-alt); }
+.mpt-btn:hover:not(:disabled) {
+  background: var(--mpt-control-h);
+  border-color: var(--mpt-border-strong);
+}
+.mpt-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .mpt-btn-primary {
   border-color: var(--mpt-accent);
   background: var(--mpt-accent);
-  color: #ffffff;
+  color: var(--brand-cta-fg, #ffffff);
 }
-.mpt-btn-primary:hover { filter: brightness(1.08); background: var(--mpt-accent); }
+.mpt-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.06);
+  background: var(--mpt-accent);
+  border-color: var(--mpt-accent);
+}
 .mpt-switch {
   position: relative;
   width: 38px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: 9999px;
   border: 0;
   background: var(--mpt-border-strong);
   cursor: pointer;
@@ -563,21 +1484,45 @@ html[data-theme="dark"] .mpt-backdrop {
   left: 2px;
   width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: 9999px;
   background: #ffffff;
   transition: transform 160ms ease;
-  box-shadow: 0 1px 2px rgba(0,0,0,0.2);
+  box-shadow: 0 1px 2px rgba(0,0,0,0.22);
 }
 .mpt-switch[data-on="true"]::after { transform: translateX(16px); }
+
+/* Settings Beam Live Preview Box */
+.mpt-beam-preview-shell {
+  position: relative;
+  border-radius: 14px;
+  border: 1px solid var(--mpt-border-default);
+  background: var(--mpt-card);
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: var(--elev-1, 0 4px 14px -6px rgba(0,0,0,0.12));
+}
+.mpt-setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--mpt-border-faint);
+}
+.mpt-setting-row:last-child { border-bottom: 0; }
 `;
   document.head.appendChild(style);
 }
 
-function mptFmtCompact(n) {
+/* Formatting helpers */
+function mptFmtCompact(n, lowerK = false) {
   const v = Number(n) || 0;
   if (v >= 1e9) return (v / 1e9).toFixed(2) + "B";
   if (v >= 1e6) return (v / 1e6).toFixed(2) + "M";
-  if (v >= 1e3) return (v / 1e3).toFixed(2) + "K";
+  if (v >= 1e3) return (v / 1e3).toFixed(lowerK ? 1 : 2) + (lowerK ? "k" : "K");
   return String(Math.round(v));
 }
 
@@ -585,120 +1530,541 @@ function mptFmtMoney(usd, currency, fxRate) {
   const v = (Number(usd) || 0) * (currency === "CNY" ? (Number(fxRate) || 7.25) : 1);
   const sym = currency === "CNY" ? "¥" : "$";
   if (v >= 1000) return sym + v.toFixed(1);
-  if (v >= 1) return sym + v.toFixed(2);
-  if (v >= 0.01) return sym + v.toFixed(3);
-  return sym + v.toFixed(4);
+  if (v >= 0.01 || v === 0) return sym + v.toFixed(2);
+  return sym + v.toFixed(3);
 }
 
-function mptFmtTimeShort(ms) {
-  if (!Number.isFinite(ms) || ms <= 0) return "—";
-  const d = new Date(ms);
-  const pad = x => String(x).padStart(2, "0");
-  return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function mptFmtMoneyShort(usd, currency, fxRate) {
+  const v = (Number(usd) || 0) * (currency === "CNY" ? (Number(fxRate) || 7.25) : 1);
+  const sym = currency === "CNY" ? "¥" : "$";
+  if (v >= 100) return sym + v.toFixed(2);
+  if (v >= 0.01) return sym + v.toFixed(2);
+  if (v > 0) return sym + v.toFixed(3);
+  return sym + "0.00";
 }
 
 function mptFmtDateFull(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
   const d = new Date(ms);
-  const pad = x => String(x).padStart(2, "0");
-  return `${d.getFullYear()}/${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 }
 
-function mptFmtDur(ms) {
+function mptFmtEventTime(ms) {
   if (!Number.isFinite(ms) || ms <= 0) return "—";
-  if (ms < 1000) return Math.round(ms) + "ms";
+  const d = new Date(ms);
+  const p = x => String(x).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
+function mptFmtAxisTick(ms, showTime) {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const d = new Date(ms);
+  const p = x => String(x).padStart(2, "0");
+  return showTime ? `${p(d.getHours())}:${p(d.getMinutes())}` : `${p(d.getMonth() + 1)}/${p(d.getDate())}`;
+}
+
+function mptFmtDurSec(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  if (ms < 1000) return (ms / 1000).toFixed(1) + "s";
   if (ms < 60000) return (ms / 1000).toFixed(1) + "s";
   const m = Math.floor(ms / 60000);
   const s = Math.round((ms % 60000) / 1000);
-  return `${m}m ${s}s`;
+  return `${m}m${s}s`;
+}
+
+function mptFmtDurZh(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return "—";
+  if (ms < 60000) return (ms / 1000).toFixed(ms < 10000 ? 1 : 0) + "秒";
+  const m = Math.floor(ms / 60000);
+  const s = Math.round((ms % 60000) / 1000);
+  return s > 0 ? `${m}分${s}秒` : `${m}分`;
 }
 
 function mptSpeedColor(tps, tone) {
-  if (tone === "muted" || tps == null) return "var(--composer-ink-quiet, #64748b)";
-  if (tps >= 60) return "#16a34a";
-  if (tps >= 25) return "#2563eb";
-  if (tps >= 10) return "#d97706";
-  return "#dc2626";
+  if (tone === "muted" || tps == null) return "var(--composer-ink-quiet, var(--th-fg-4, #64748b))";
+  if (tps >= 60) return "var(--th-ok, #16a34a)";
+  if (tps >= 25) return "var(--brand-cta, #3b69cf)";
+  if (tps >= 10) return "var(--th-warn, #a88300)";
+  return "var(--th-err, #b93636)";
 }
 
-function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed }) {
+/* Crisp Icons */
+function MptIconSliders({ size = 16 }) {
+  const jsx = __JSX__;
+  return jsx.jsxs("svg", {
+    width: size, height: size, viewBox: "0 0 18 18", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round",
+    children: [
+      jsx.jsx("line", { x1: 3, y1: 5, x2: 15, y2: 5 }),
+      jsx.jsx("line", { x1: 3, y1: 9, x2: 15, y2: 9 }),
+      jsx.jsx("line", { x1: 3, y1: 13, x2: 15, y2: 13 }),
+      jsx.jsx("circle", { cx: 6.5, cy: 5, r: 1.6, fill: "var(--mpt-card, #fff)" }),
+      jsx.jsx("circle", { cx: 11.5, cy: 9, r: 1.6, fill: "var(--mpt-card, #fff)" }),
+      jsx.jsx("circle", { cx: 7.5, cy: 13, r: 1.6, fill: "var(--mpt-card, #fff)" }),
+    ],
+  });
+}
+
+function MptIconGauge({ size = 14 }) {
+  const jsx = __JSX__;
+  return jsx.jsxs("svg", {
+    width: size, height: size, viewBox: "0 0 16 16", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.45, strokeLinecap: "round", strokeLinejoin: "round",
+    children: [
+      jsx.jsx("circle", { cx: 8, cy: 8, r: 6.2 }),
+      jsx.jsx("path", { d: "M4.8 10.6a4.1 4.1 0 1 1 6.4 0", strokeOpacity: 0.45 }),
+      jsx.jsx("path", { d: "M8 8l2.6-2.4" }),
+      jsx.jsx("circle", { cx: 8, cy: 8, r: 0.9, fill: "currentColor", stroke: "none" }),
+    ],
+  });
+}
+
+function MptIconDrill({ size = 12 }) {
+  const jsx = __JSX__;
+  return jsx.jsxs("svg", {
+    width: size, height: size, viewBox: "0 0 14 14", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round", strokeLinejoin: "round",
+    children: [
+      jsx.jsx("path", { d: "M8.5 2.5h3v3" }),
+      jsx.jsx("path", { d: "M6 8l5.5-5.5" }),
+      jsx.jsx("path", { d: "M10.5 7.5v3a1 1 0 0 1-1 1h-6a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1h3" }),
+    ],
+  });
+}
+
+function MptIconRefresh({ size = 14 }) {
+  const jsx = __JSX__;
+  return jsx.jsxs("svg", {
+    width: size, height: size, viewBox: "0 0 16 16", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+    children: [
+      jsx.jsx("path", { d: "M13.5 8a5.5 5.5 0 1 1-1.45-3.72" }),
+      jsx.jsx("path", { d: "M13.5 2.75v2.75h-2.75" }),
+    ],
+  });
+}
+
+function MptIconSearch({ size = 14 }) {
+  const jsx = __JSX__;
+  return jsx.jsxs("svg", {
+    width: size, height: size, viewBox: "0 0 16 16", fill: "none",
+    stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+    children: [
+      jsx.jsx("circle", { cx: 7.2, cy: 7.2, r: 4.8 }),
+      jsx.jsx("path", { d: "M10.8 10.8l2.9 2.9" }),
+    ],
+  });
+}
+
+/* Exact WebGL SDF Composer Working Beam (ported from agy-powertools, aligned to outer border-box!) */
+function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, portal = true }) {
   const React = __REACT__;
   const jsx = __JSX__;
+  const canvasRef = React.useRef(null);
   const [box, setBox] = React.useState(null);
+  const [fallback, setFallback] = React.useState(false);
+  const [mounted, setMounted] = React.useState(Boolean(active));
   const gradId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const speedScale = Math.max(0.4, Math.min(2.0, (Number(speed) || 100) / 100));
+
+  const animRef = React.useRef({
+    phase: 0.62,
+    fade: 0,
+    lastTs: 0,
+    raf: 0,
+    timer: 0,
+    glState: null,
+    glFailed: false,
+    active: false,
+    box: null,
+    paletteKey: "gemini",
+    speedScale: 1,
+  });
+
+  React.useEffect(() => {
+    if (active) setMounted(true);
+  }, [active]);
 
   React.useEffect(() => {
     const el = composerRef?.current;
-    if (!el || !active) { setBox(null); return; }
+    if (!el || (!active && !mounted)) { setBox(null); return; }
     const measure = () => {
-      const r = el.getBoundingClientRect();
-      if (r.width > 10 && r.height > 10) {
-        const cs = getComputedStyle(el);
-        const rad = parseFloat(cs.borderRadius) || 14;
-        setBox({ w: Math.round(r.width), h: Math.round(r.height), r: Math.min(rad, r.height / 2) });
-      }
+      try {
+        const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
+        const w = Math.round(el.offsetWidth || rect.width || 0);
+        const h = Math.round(el.offsetHeight || rect.height || 0);
+        if (w > 10 && h > 10) {
+          const cs = typeof getComputedStyle === "function" ? getComputedStyle(el) : null;
+          const r = parseFloat(cs?.borderRadius) || 14;
+          const bt = parseFloat(cs?.borderTopWidth) || 0;
+          const bl = parseFloat(cs?.borderLeftWidth) || 0;
+          setBox(prev => (prev && prev.w === w && prev.h === h && prev.r === r && prev.bt === bt && prev.bl === bl)
+            ? prev
+            : { w, h, r: Math.min(r, h / 2), bt, bl });
+        }
+      } catch {}
     };
     measure();
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
-    ro?.observe(el);
-    return () => ro?.disconnect();
-  }, [composerRef, active]);
+    try { ro?.observe(el); } catch {}
+    return () => { try { ro?.disconnect(); } catch {} };
+  }, [composerRef, active, mounted]);
 
-  if (!active || !box || !composerRef?.current) return null;
-  const pal = MIRASIM_POWERTOOLS_PALETTES[paletteKey] || MIRASIM_POWERTOOLS_PALETTES.gemini;
-  const durSec = (2.6 * 100 / Math.max(40, Math.min(200, Number(speed) || 100))).toFixed(2) + "s";
-  const pad = 1.5;
-  const vw = box.w + pad * 2;
-  const vh = box.h + pad * 2;
-  const svg = jsx.jsxs("svg", {
-    className: "mpt-beam-svg",
-    "data-testid": "mirasim-composer-working-beam",
-    viewBox: `0 0 ${vw} ${vh}`,
-    fill: "none",
-    "aria-hidden": "true",
-    style: { "--mpt-beam-dur": durSec },
-    children: [
-      jsx.jsx("defs", {
-        children: jsx.jsxs("linearGradient", {
-          id: `mpt-bg-${gradId}`,
-          x1: "0%", y1: "0%", x2: "100%", y2: "100%",
-          children: [
-            jsx.jsx("stop", { offset: "0%", stopColor: pal.stops[0] }),
-            jsx.jsx("stop", { offset: "35%", stopColor: pal.stops[1] }),
-            jsx.jsx("stop", { offset: "70%", stopColor: pal.stops[2] }),
-            jsx.jsx("stop", { offset: "100%", stopColor: pal.stops[3] }),
-          ],
+  const pad = 6;
+  const st = animRef.current;
+  st.active = Boolean(active);
+  st.box = box;
+  st.paletteKey = paletteKey || "gemini";
+  st.speedScale = speedScale;
+
+  React.useEffect(() => {
+    if (!box || !mounted || fallback) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    if (!st.glState && !st.glFailed) {
+      const glState = mptInitBeamGl(canvas);
+      if (glState) st.glState = glState;
+      else {
+        st.glFailed = true;
+        setFallback(true);
+        return;
+      }
+    }
+    if (!st.glState) return;
+
+    const BLUR_FRAME_MS = 50;
+    const isVisible = () => typeof document === "undefined" || !document.hidden;
+    const isFocused = () => typeof document === "undefined" || document.hasFocus?.() !== false;
+    const clearScheduled = () => {
+      if (st.raf) { try { cancelAnimationFrame(st.raf); } catch {} st.raf = 0; }
+      if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
+    };
+    const flat = new Float32Array(32);
+    let count = 0, paletteAt = -Infinity, lastDark = null, lastPalKey = null;
+
+    const scheduleNext = () => {
+      if (!isVisible() || !(st.active || st.fade > 0.001)) return;
+      if (isFocused()) {
+        if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
+        if (!st.raf) st.raf = requestAnimationFrame(drawFrame);
+      } else {
+        if (st.raf) { try { cancelAnimationFrame(st.raf); } catch {} st.raf = 0; }
+        if (!st.timer) {
+          st.timer = setTimeout(() => {
+            st.timer = 0;
+            if (!isVisible() || !(st.active || st.fade > 0.001)) return;
+            if (!st.raf) st.raf = requestAnimationFrame(drawFrame);
+          }, BLUR_FRAME_MS);
+        }
+      }
+    };
+
+    const drawFrame = now => {
+      st.raf = 0;
+      if (!isVisible()) { st.lastTs = 0; return; }
+      const dt = st.lastTs ? Math.min(0.1, Math.max(0, (now - st.lastTs) / 1000)) : 0.016;
+      st.lastTs = now;
+      if (st.active) st.fade = Math.min(1, st.fade + dt / 0.32);
+      else st.fade = Math.max(0, st.fade - dt / 0.55);
+      st.phase = (st.phase + (dt * st.speedScale) / 2.8) % 1;
+      const glState = st.glState;
+      const curBox = st.box;
+      if (!glState || !curBox) return;
+      const { gl, loc } = glState;
+      if (gl.isContextLost?.()) {
+        st.glState = null;
+        st.glFailed = true;
+        st.lastTs = 0;
+        setFallback(true);
+        return;
+      }
+      const dpr = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
+      const cssW = curBox.w + pad * 2;
+      const cssH = curBox.h + pad * 2;
+      const pxW = Math.max(1, Math.round(cssW * dpr));
+      const pxH = Math.max(1, Math.round(cssH * dpr));
+      if (canvas.width !== pxW || canvas.height !== pxH) {
+        canvas.width = pxW;
+        canvas.height = pxH;
+        gl.viewport(0, 0, pxW, pxH);
+      }
+      if (st.fade <= 0.001) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+        st.lastTs = 0;
+        if (!st.active) setMounted(false);
+        return;
+      }
+      const isDark = mptIsDarkMode();
+      if (!count || lastDark !== isDark || lastPalKey !== st.paletteKey || (st.paletteKey === "accent" && now - paletteAt >= 500)) {
+        const colors = mptResolveBeamRgba(st.paletteKey);
+        count = Math.min(8, colors.length);
+        for (let i = 0; i < count; i++) {
+          flat.set(colors[i], i * 4);
+          flat[i * 4 + 3] = colors[i][3] ?? 1;
+        }
+        lastDark = isDark;
+        lastPalKey = st.paletteKey;
+        paletteAt = now;
+      }
+      const easedFade = st.fade * st.fade * (3 - 2 * st.fade);
+      gl.useProgram(glState.prog);
+      gl.uniform2f(loc.res, pxW, pxH);
+      gl.uniform1f(loc.dpr, dpr);
+      gl.uniform2f(loc.size, curBox.w, curBox.h);
+      gl.uniform1f(loc.pad, pad);
+      gl.uniform1f(loc.radius, Math.max(4, Math.min(curBox.r, curBox.w / 2, curBox.h / 2)));
+      gl.uniform1f(loc.phase, st.phase);
+      gl.uniform1f(loc.arc, 0.36);
+      gl.uniform1f(loc.glow, isDark ? 12.5 : 9.2);
+      gl.uniform1f(loc.intensity, isDark ? 0.96 : 0.90);
+      gl.uniform1f(loc.fade, easedFade);
+      gl.uniform1f(loc.dark, isDark ? 1.0 : 0.0);
+      gl.uniform4fv(loc.colors, flat);
+      gl.uniform1i(loc.count, count);
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      if (st.active || st.fade > 0.001) scheduleNext();
+      else st.lastTs = 0;
+    };
+
+    const pause = () => { clearScheduled(); st.lastTs = 0; };
+    const wake = () => {
+      if (!isVisible()) { pause(); return; }
+      if (st.active || st.fade > 0.001) scheduleNext();
+    };
+    const onContextLost = e => {
+      e?.preventDefault?.();
+      pause();
+      st.glState = null;
+      st.glFailed = true;
+      setFallback(true);
+    };
+    wake();
+    const win = globalThis.window || globalThis;
+    canvas.addEventListener?.("webglcontextlost", onContextLost, false);
+    document.addEventListener?.("visibilitychange", wake);
+    win?.addEventListener?.("focus", wake);
+    win?.addEventListener?.("blur", wake);
+    return () => {
+      pause();
+      canvas.removeEventListener?.("webglcontextlost", onContextLost, false);
+      document.removeEventListener?.("visibilitychange", wake);
+      win?.removeEventListener?.("focus", wake);
+      win?.removeEventListener?.("blur", wake);
+    };
+  }, [box, mounted, fallback, active, paletteKey, speedScale]);
+
+  React.useEffect(() => () => {
+    const cur = animRef.current;
+    if (cur.raf) { try { cancelAnimationFrame(cur.raf); } catch {} }
+    if (cur.timer) clearTimeout(cur.timer);
+    if (cur.glState) {
+      try {
+        cur.glState.gl.deleteBuffer(cur.glState.buf);
+        cur.glState.gl.deleteProgram(cur.glState.prog);
+      } catch {}
+      cur.glState = null;
+    }
+  }, []);
+
+  if (!mounted || !box || (portal && !composerRef?.current)) return null;
+
+  const posStyle = {
+    top: `${-(pad + box.bt)}px`,
+    left: `${-(pad + box.bl)}px`,
+    width: `${box.w + pad * 2}px`,
+    height: `${box.h + pad * 2}px`,
+  };
+
+  let node;
+  if (!fallback) {
+    node = jsx.jsx("canvas", {
+      ref: canvasRef,
+      className: "mpt-beam-canvas",
+      "data-testid": "mirasim-composer-working-beam",
+      "data-beam-engine": "webgl",
+      "aria-hidden": "true",
+      style: posStyle,
+    });
+  } else {
+    if (!active) return null;
+    const pal = MIRASIM_POWERTOOLS_PALETTES[paletteKey] || MIRASIM_POWERTOOLS_PALETTES.gemini;
+    const stops = pal.stops || MIRASIM_POWERTOOLS_PALETTES.gemini.stops;
+    const durSec = (2.8 / speedScale).toFixed(2) + "s";
+    const vw = box.w + pad * 2;
+    const vh = box.h + pad * 2;
+    node = jsx.jsxs("svg", {
+      className: "mpt-beam-svg",
+      "data-testid": "mirasim-composer-working-beam",
+      "data-beam-engine": "svg",
+      viewBox: `0 0 ${vw} ${vh}`,
+      preserveAspectRatio: "none",
+      fill: "none",
+      "aria-hidden": "true",
+      style: { ...posStyle, "--mpt-beam-dur": durSec },
+      children: [
+        jsx.jsx("defs", {
+          children: jsx.jsx("linearGradient", {
+            id: `mpt-bg-${gradId}`,
+            x1: "0%", y1: "0%", x2: "100%", y2: "100%",
+            children: stops.map((c, idx) => jsx.jsx("stop", {
+              offset: `${Math.round((idx / Math.max(1, stops.length - 1)) * 100)}%`,
+              stopColor: c,
+            }, idx)),
+          }),
         }),
+        jsx.jsx("rect", {
+          className: "mpt-beam-stroke",
+          x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
+          pathLength: 100,
+          stroke: `url(#mpt-bg-${gradId})`,
+          strokeWidth: 5.5,
+          strokeLinecap: "round",
+          strokeDasharray: "38 62",
+          style: { opacity: 0.44, filter: "blur(4px)" },
+        }),
+        jsx.jsx("rect", {
+          className: "mpt-beam-stroke",
+          x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
+          pathLength: 100,
+          stroke: `url(#mpt-bg-${gradId})`,
+          strokeWidth: 2.1,
+          strokeLinecap: "round",
+          strokeDasharray: "38 62",
+        }),
+      ],
+    });
+  }
+
+  return portal && __PORTAL__ ? __PORTAL__.createPortal(node, composerRef.current) : node;
+}
+
+/* Smooth Catmull-Rom Cubic Bezier Throughput Sparkline (for Session Stats Popover, Screenshots 1 & 2) */
+function MirasimPowertoolsSessionSparkV1({ series, latestOut, latestTtftMs, latestMode }) {
+  const React = __REACT__;
+  const jsx = __JSX__;
+  const [hoverIdx, setHoverIdx] = React.useState(null);
+  const gid = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
+
+  const pts = Array.isArray(series) ? series.filter(p => p && Number.isFinite(p.tps) && p.tps > 0) : [];
+  if (pts.length < 2) return null;
+
+  const avg = pts.reduce((s, p) => s + p.tps, 0) / pts.length;
+  const maxV = Math.max(...pts.map(p => p.tps), avg * 1.15, 1);
+  const minV = Math.min(...pts.map(p => p.tps), avg * 0.65);
+  const spanV = Math.max(1, maxV - minV);
+  const W = 240, H = 44, padX = 4, padY = 6;
+  const coords = pts.map((p, i) => ({
+    x: padX + (i / (pts.length - 1)) * (W - padX * 2),
+    y: padY + (1 - (p.tps - minV) / spanV) * (H - padY * 2),
+    item: p,
+  }));
+  const avgY = padY + (1 - (avg - minV) / spanV) * (H - padY * 2);
+
+  let lineD = `M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`;
+  for (let i = 0; i < coords.length - 1; i++) {
+    const p0 = coords[Math.max(0, i - 1)];
+    const p1 = coords[i];
+    const p2 = coords[i + 1];
+    const p3 = coords[Math.min(coords.length - 1, i + 2)];
+    const c1x = p1.x + (p2.x - p0.x) / 6;
+    const c1y = Math.max(2, Math.min(H - 2, p1.y + (p2.y - p0.y) / 6));
+    const c2x = p2.x - (p3.x - p1.x) / 6;
+    const c2y = Math.max(2, Math.min(H - 2, p2.y - (p3.y - p1.y) / 6));
+    lineD += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  const areaD = `${lineD} L ${coords[coords.length - 1].x.toFixed(1)} ${H} L ${coords[0].x.toFixed(1)} ${H} Z`;
+  const activeCoord = hoverIdx != null && coords[hoverIdx] ? coords[hoverIdx] : coords[coords.length - 1];
+  const activeItem = activeCoord.item;
+  const isHover = hoverIdx != null && Boolean(coords[hoverIdx]);
+
+  const onMove = e => {
+    try {
+      const rect = e.currentTarget.getBoundingClientRect();
+      if (!rect.width) return;
+      const relX = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const idx = Math.round(relX * (coords.length - 1));
+      setHoverIdx(Math.max(0, Math.min(coords.length - 1, idx)));
+    } catch {}
+  };
+
+  const outVal = activeItem.outputTokens;
+  const ttftVal = activeItem.ttftMs;
+  const modeTag = activeItem.streamed ? "流式" : "整段";
+
+  return jsx.jsxs("div", {
+    className: "mpt-spark-card",
+    children: [
+      jsx.jsxs("div", {
+        className: "mpt-spark-head",
+        children: [
+          jsx.jsx("span", { className: "mpt-spark-title", children: isHover ? `第 #${activeItem.idx} 次请求` : "近期吞吐趋势" }),
+          jsx.jsx("span", {
+            className: "mpt-spark-meta",
+            children: isHover
+              ? jsx.jsx("strong", { children: `${activeItem.tps.toFixed(1)} tok/s` })
+              : `近 ${pts.length} 次 均值 ${avg.toFixed(1)} tok/s`,
+          }),
+        ],
       }),
-      jsx.jsx("rect", {
-        className: "mpt-beam-stroke",
-        x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
-        pathLength: 100,
-        stroke: `url(#mpt-bg-${gradId})`,
-        strokeWidth: 4.5,
-        strokeLinecap: "round",
-        strokeDasharray: "26 74",
-        style: { opacity: 0.42, filter: "blur(3.5px)" },
+      jsx.jsxs("svg", {
+        className: "mpt-spark-svg",
+        viewBox: `0 0 ${W} ${H}`,
+        preserveAspectRatio: "none",
+        onMouseMove: onMove,
+        onMouseLeave: () => setHoverIdx(null),
+        children: [
+          jsx.jsx("defs", {
+            children: jsx.jsxs("linearGradient", {
+              id: `mpt-ss-${gid}`, x1: "0", y1: "0", x2: "0", y2: "1",
+              children: [
+                jsx.jsx("stop", { offset: "0%", stopColor: "var(--mpt-accent)", stopOpacity: 0.24 }),
+                jsx.jsx("stop", { offset: "100%", stopColor: "var(--mpt-accent)", stopOpacity: 0.01 }),
+              ],
+            }),
+          }),
+          jsx.jsx("line", {
+            x1: padX, y1: avgY.toFixed(1), x2: W - padX, y2: avgY.toFixed(1),
+            stroke: "var(--mpt-muted)", strokeWidth: 1, strokeDasharray: "3 3", strokeOpacity: 0.45,
+          }),
+          jsx.jsx("path", { d: areaD, fill: `url(#mpt-ss-${gid})` }),
+          jsx.jsx("path", { d: lineD, fill: "none", stroke: "var(--mpt-accent)", strokeWidth: 1.85, strokeLinecap: "round", strokeLinejoin: "round" }),
+          jsx.jsx("circle", {
+            cx: activeCoord.x.toFixed(1), cy: activeCoord.y.toFixed(1), r: 5,
+            fill: "var(--mpt-accent)", fillOpacity: 0.22,
+          }),
+          jsx.jsx("circle", {
+            cx: activeCoord.x.toFixed(1), cy: activeCoord.y.toFixed(1), r: 2.6,
+            fill: "var(--mpt-accent)", stroke: "var(--mpt-dropdown)", strokeWidth: 1.2,
+          }),
+        ],
       }),
-      jsx.jsx("rect", {
-        className: "mpt-beam-stroke",
-        x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
-        pathLength: 100,
-        stroke: `url(#mpt-bg-${gradId})`,
-        strokeWidth: 2,
-        strokeLinecap: "round",
-        strokeDasharray: "26 74",
+      jsx.jsxs("div", {
+        className: "mpt-spark-foot",
+        children: [
+          jsx.jsxs("span", {
+            className: "mpt-spark-foot-left",
+            children: [
+              outVal != null && jsx.jsx("span", { children: `输出 ${mptFmtCompact(outVal, true)}` }),
+              ttftVal != null && ttftVal > 0 && jsx.jsx("span", { children: `TTFT ${mptFmtDurZh(ttftVal)}` }),
+            ],
+          }),
+          jsx.jsx("span", { className: "mpt-spark-tag", children: modeTag }),
+        ],
       }),
     ],
   });
-  return __PORTAL__ ? __PORTAL__.createPortal(svg, composerRef.current) : null;
 }
 
-function MirasimPowertoolsSparklineV1({ values, color = "#3B82F6", idSuffix }) {
+/* KPI Area Sparkline (Screenshot 3 crisp line) */
+function MirasimPowertoolsSparklineV1({ values, idSuffix }) {
   const jsx = __JSX__;
   const arr = Array.isArray(values) && values.length > 1 ? values : [0, 0];
   const max = Math.max(...arr, 1);
-  const w = 260, h = 44, padY = 4;
+  const w = 260, h = 34, padY = 3;
   const pts = arr.map((v, i) => {
     const x = (i / (arr.length - 1)) * w;
     const y = h - padY - ((v / max) * (h - padY * 2));
@@ -708,360 +2074,755 @@ function MirasimPowertoolsSparklineV1({ values, color = "#3B82F6", idSuffix }) {
   const area = `${line} L${w} ${h} L0 ${h} Z`;
   const gid = `mpt-sp-${idSuffix}`;
   return jsx.jsxs("svg", {
+    className: "mpt-spark",
     viewBox: `0 0 ${w} ${h}`,
-    style: { width: "100%", height: 42, display: "block", marginTop: 8 },
     preserveAspectRatio: "none",
     children: [
       jsx.jsx("defs", {
         children: jsx.jsxs("linearGradient", {
           id: gid, x1: "0", y1: "0", x2: "0", y2: "1",
           children: [
-            jsx.jsx("stop", { offset: "0%", stopColor: color, stopOpacity: 0.22 }),
-            jsx.jsx("stop", { offset: "100%", stopColor: color, stopOpacity: 0.01 }),
+            jsx.jsx("stop", { offset: "0%", stopColor: "var(--mpt-accent)", stopOpacity: 0.20 }),
+            jsx.jsx("stop", { offset: "100%", stopColor: "var(--mpt-accent)", stopOpacity: 0.01 }),
           ],
         }),
       }),
       jsx.jsx("path", { d: area, fill: `url(#${gid})` }),
-      jsx.jsx("path", { d: line, fill: "none", stroke: color, strokeWidth: 1.75, strokeLinecap: "round", strokeLinejoin: "round" }),
+      jsx.jsx("path", { d: line, fill: "none", stroke: "var(--mpt-accent)", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" }),
     ],
   });
 }
 
-function MirasimPowertoolsDonutV1({ items, valueKey, centerTop, centerBottom, formatVal }) {
+/* Thin-ring Interactive Donut (matches Screenshots 2 & 3!) */
+function MirasimPowertoolsDonutV1({ items, valueKey, centerTop, centerBottom, formatVal, large = false, selectedKey = null, onSelect }) {
   const jsx = __JSX__;
-  const total = items.reduce((s, it) => s + (Number(it[valueKey]) || 0), 0);
-  const r = 56, cx = 70, cy = 70, c = 2 * Math.PI * r;
+  const keyOf = it => it.id || it.model;
+  const labelOf = it => it.name || it.model;
+  const valid = (items || []).filter(it => (Number(it[valueKey]) || 0) > 0);
+  const total = valid.reduce((s, it) => s + (Number(it[valueKey]) || 0), 0);
+  const r = 78, cx = 100, cy = 100, c = 2 * Math.PI * r;
   let offset = 0;
-  const segs = items.filter(it => (Number(it[valueKey]) || 0) > 0).map(it => {
-    const frac = total > 0 ? (Number(it[valueKey]) || 0) / total : 0;
-    const len = frac * c;
-    const seg = { ...it, len, offset };
+  const segs = valid.map(it => {
+    const share = total > 0 ? (Number(it[valueKey]) || 0) / total : 0;
+    const len = share * c;
+    const gap = valid.length > 1 ? Math.min(3.5, len * 0.25) : 0;
+    const dash = Math.max(1.2, len - gap);
+    const start = offset + gap / 2;
     offset += len;
-    return seg;
+    return { ...it, _key: keyOf(it), _label: labelOf(it), share, dash, start };
   });
-  return jsx.jsxs("div", {
-    className: "mpt-donut-wrap",
+
+  const donutSvg = jsx.jsxs("div", {
+    className: large ? "mpt-donut mpt-donut-lg" : "mpt-donut",
     children: [
       jsx.jsxs("svg", {
-        viewBox: "0 0 140 140",
-        style: { width: 138, height: 138, flexShrink: 0 },
+        viewBox: "0 0 200 200",
         children: [
-          jsx.jsx("circle", { cx, cy, r, fill: "none", stroke: "var(--mpt-slot-empty)", strokeWidth: 16 }),
+          jsx.jsx("circle", { cx, cy, r, fill: "none", stroke: "var(--mpt-slot-empty)", strokeWidth: 14 }),
           segs.map(seg => jsx.jsx("circle", {
-            cx, cy, r, fill: "none",
+            cx, cy, r,
+            className: "mpt-donut-seg",
             stroke: seg.color,
-            strokeWidth: 16,
-            strokeDasharray: `${Math.max(1.5, seg.len - 1)} ${c}`,
-            strokeDashoffset: -seg.offset,
+            strokeWidth: 14,
+            strokeDasharray: `${seg.dash.toFixed(2)} ${Math.max(0, c - seg.dash).toFixed(2)}`,
+            strokeDashoffset: -seg.start,
             transform: `rotate(-90 ${cx} ${cy})`,
-          }, seg.model)),
-          jsx.jsx("text", { x: cx, y: cy - 3, textAnchor: "middle", fill: "var(--mpt-ink)", style: { fontSize: 15, fontWeight: 700, fontVariantNumeric: "tabular-nums" }, children: centerTop }),
-          jsx.jsx("text", { x: cx, y: cy + 15, textAnchor: "middle", fill: "var(--mpt-muted)", style: { fontSize: 10.5 }, children: centerBottom }),
+            "data-dim": selectedKey && selectedKey !== seg._key ? "true" : undefined,
+            onClick: onSelect ? () => onSelect(seg._key) : undefined,
+            children: jsx.jsx("title", { children: `${seg._label}: ${formatVal(seg[valueKey])} (${(seg.share * 100).toFixed(1)}%)` }),
+          }, seg._key)),
         ],
       }),
+      jsx.jsxs("div", {
+        className: "mpt-donut-total",
+        children: [
+          jsx.jsx("strong", { children: centerTop }),
+          jsx.jsx("span", { children: centerBottom }),
+        ],
+      }),
+    ],
+  });
+
+  if (large) return donutSvg;
+
+  return jsx.jsxs("div", {
+    className: "mpt-dist-card",
+    children: [
+      donutSvg,
       jsx.jsx("div", {
-        className: "mpt-legend",
-        children: items.slice(0, 7).map(it => {
-          const pct = valueKey === "tokens" ? it.tokenPct : it.costPct;
+        className: "mpt-dist-legend",
+        children: (items || []).slice(0, 6).map(it => {
+          const val = Number(it[valueKey]) || 0;
+          const pct = total > 0 ? ((val * 100) / total).toFixed(1) + "%" : "-";
+          const k = keyOf(it);
+          const unpriced = valueKey === "costUsd" && it.priced === false;
           return jsx.jsxs("div", {
-            className: "mpt-legend-row",
+            className: "mpt-dist-row",
+            onClick: onSelect ? () => onSelect(k) : undefined,
+            style: selectedKey && selectedKey !== k ? { opacity: 0.45 } : undefined,
             children: [
-              jsx.jsx("span", { className: "mpt-dot", style: { background: it.color, marginRight: 0, flexShrink: 0 } }),
-              jsx.jsx("span", { style: { flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--mpt-ink)" }, title: it.model, children: it.model }),
-              jsx.jsx("span", { style: { fontFamily: "ui-monospace,monospace", color: "var(--mpt-ink-2)", fontWeight: 500 }, children: formatVal(it[valueKey]) }),
-              jsx.jsx("span", { style: { width: 42, textAlign: "right", color: "var(--mpt-muted)", fontVariantNumeric: "tabular-nums" }, children: `${pct}%` }),
+              jsx.jsxs("span", {
+                className: "mpt-dist-name",
+                title: labelOf(it),
+                children: [
+                  jsx.jsx("span", { className: "mpt-dot", style: { background: it.color } }),
+                  jsx.jsx("span", { className: "mpt-label", children: labelOf(it) }),
+                ],
+              }),
+              jsx.jsx("span", { className: "mpt-num", children: unpriced ? "-" : formatVal(val) }),
+              jsx.jsx("span", { className: "mpt-num mpt-muted", children: unpriced ? "-" : pct }),
             ],
-          }, it.model);
+          }, k);
         }),
       }),
     ],
   });
 }
 
-function MirasimPowertoolsDashboardModalV1({ client }) {
+/* Full Powertools Dashboard Modal */
+function MirasimPowertoolsModalV1({ client }) {
   const React = __REACT__;
   const jsx = __JSX__;
-  const [busTick, setBusTick] = React.useState(0);
+  const [busState, setBusState] = React.useState(() => ({ ...MirasimPowertoolsBusV1.state }));
   const [range, setRange] = React.useState("week_window");
   const [agentFilter, setAgentFilter] = React.useState("all");
+  const [overviewModelFilter, setOverviewModelFilter] = React.useState("all");
   const [heatMetric, setHeatMetric] = React.useState("tokens");
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState(null);
+  const [projMetric, setProjMetric] = React.useState("tokens");
+  const [selectedProjectId, setSelectedProjectId] = React.useState(null);
+  const [projectsExpanded, setProjectsExpanded] = React.useState(false);
+
   const [overview, setOverview] = React.useState(null);
   const [eventsData, setEventsData] = React.useState(null);
   const [quotaData, setQuotaData] = React.useState(null);
+  const [loading, setLoading] = React.useState(false);
+  const [error, setError] = React.useState("");
+  const [scrolled, setScrolled] = React.useState(false);
+
   const [evSearch, setEvSearch] = React.useState("");
   const [evModel, setEvModel] = React.useState("all");
+  const [evSession, setEvSession] = React.useState("all");
+  const [evStatus, setEvStatus] = React.useState("all");
+  const [evProject, setEvProject] = React.useState("all");
+  const [evProjectLabel, setEvProjectLabel] = React.useState("");
   const [evPage, setEvPage] = React.useState(1);
-  const [copiedId, setCopiedId] = React.useState(null);
-  const [newModelKey, setNewModelKey] = React.useState("");
-  const [newIn, setNewIn] = React.useState("2");
-  const [newOut, setNewOut] = React.useState("10");
-  const [newCr, setNewCr] = React.useState("0.2");
-  const [newCw, setNewCw] = React.useState("2.5");
-  const [savingMsg, setSavingMsg] = React.useState("");
 
-  React.useEffect(() => MirasimPowertoolsBusV1.subscribe(() => setBusTick(x => x + 1)), []);
+  const [newPriceModel, setNewPriceModel] = React.useState("");
+  const [newPriceIn, setNewPriceIn] = React.useState("");
+  const [newPriceOut, setNewPriceOut] = React.useState("");
+  const [newPriceCache, setNewPriceCache] = React.useState("");
+  const [saveNotice, setSaveNotice] = React.useState("");
+  const previewBoxRef = React.useRef(null);
 
-  const isOpen = MirasimPowertoolsBusV1.state.open;
-  const tab = MirasimPowertoolsBusV1.state.tab;
-  const settings = MirasimPowertoolsBusV1.state.settings;
-  const baselinePricing = MirasimPowertoolsBusV1.state.baselinePricing;
+  React.useEffect(() => MirasimPowertoolsBusV1.subscribe(s => setBusState({ ...s })), []);
 
-  const loadData = React.useCallback(async () => {
-    if (!isOpen) return;
+  // Consume drill-down filters when navigating from Project or Model rows
+  React.useEffect(() => {
+    const df = busState.drillFilter;
+    if (!df) return;
+    if (df.projectId) {
+      setEvProject(df.projectId);
+      setEvProjectLabel(df.projectLabel || df.projectId);
+    }
+    if (df.model) setEvModel(df.model);
+    if (df.statusFilter) setEvStatus(df.statusFilter);
+    setEvPage(1);
+    MirasimPowertoolsBusV1.setDrillFilter(null);
+  }, [busState.drillFilter]);
+
+  const tab = busState.tab || "overview";
+  const settings = busState.settings;
+  const currency = settings?.currency || "USD";
+  const fxRate = settings?.fxRateCny || 7.25;
+
+  const loadData = React.useCallback((targetTab = tab) => {
+    if (!busState.open) return;
     setLoading(true);
-    setError(null);
-    try {
-      await MirasimPowertoolsBusV1.ensureSettings(client);
-      if (tab === "overview") {
-        const data = await MirasimPowertoolsBusV1.rpc(client, "overview", { range, agentFilter });
-        setOverview(data);
-      } else if (tab === "requests" || tab === "errors") {
-        const data = await MirasimPowertoolsBusV1.rpc(client, "events", {
-          range,
-          agentFilter,
-          modelFilter: evModel,
-          kind: tab === "errors" ? "errors" : "all",
-          search: evSearch,
-          page: evPage,
-          pageSize: 25,
-        });
-        setEventsData(data);
-      } else if (tab === "quota") {
-        const data = await MirasimPowertoolsBusV1.rpc(client, "quota", {});
-        setQuotaData(data);
-      }
-    } catch (e) {
-      setError(e?.message || String(e));
-    } finally {
-      setLoading(false);
+    setError("");
+    const activeClient = client || busState.activeClient;
+    let p;
+    if (targetTab === "overview") {
+      p = MirasimPowertoolsBusV1.rpc(activeClient, "overview", {
+        range,
+        agentFilter,
+        modelFilter: overviewModelFilter,
+      }).then(d => setOverview(d));
+    } else if (targetTab === "requests" || targetTab === "errors") {
+      p = MirasimPowertoolsBusV1.rpc(activeClient, "events", {
+        range,
+        kind: targetTab === "errors" ? "errors" : "all",
+        agentFilter,
+        modelFilter: evModel,
+        sessionFilter: evSession,
+        statusFilter: targetTab === "errors" ? "all" : evStatus,
+        projectFilter: evProject,
+        search: evSearch,
+        page: evPage,
+        pageSize: 30,
+      }).then(d => setEventsData(d));
+    } else if (targetTab === "quota") {
+      p = MirasimPowertoolsBusV1.rpc(activeClient, "quota", {}).then(d => setQuotaData(d));
+    } else {
+      p = MirasimPowertoolsBusV1.ensureSettings(activeClient);
     }
-  }, [isOpen, tab, range, agentFilter, evModel, evSearch, evPage, client]);
+    Promise.resolve(p)
+      .catch(e => setError(e?.message || String(e)))
+      .finally(() => setLoading(false));
+  }, [busState.open, busState.activeClient, client, tab, range, agentFilter, overviewModelFilter, evModel, evSession, evStatus, evProject, evSearch, evPage]);
 
-  React.useEffect(() => { loadData(); }, [loadData, busTick]);
-
-  if (!isOpen) return null;
-
-  const currency = settings.currency || "USD";
-  const fx = settings.fxRateCny || 7.25;
-  const fmtMoney = v => mptFmtMoney(v, currency, fx);
-
-  const patchSettings = async patch => {
-    setSavingMsg("保存中…");
-    try {
-      await MirasimPowertoolsBusV1.updateSettings(client, patch);
-      setSavingMsg("已保存");
-      setTimeout(() => setSavingMsg(""), 1600);
-      if (tab === "overview") loadData();
-    } catch (e) {
-      setSavingMsg("保存失败: " + (e?.message || e));
+  React.useEffect(() => {
+    if (busState.open) {
+      MirasimPowertoolsBusV1.ensureSettings(client || busState.activeClient);
+      loadData(tab);
     }
+  }, [busState.open, tab, range, agentFilter, overviewModelFilter, evModel, evSession, evStatus, evProject, evPage, loadData, client, busState.activeClient]);
+
+  if (!busState.open) return null;
+
+  const drillToRequests = ({ projectId, projectLabel, model, statusFilter }) => {
+    setEvProject(projectId || "all");
+    setEvProjectLabel(projectLabel || "");
+    setEvModel(model || "all");
+    setEvStatus(statusFilter || "all");
+    setEvSession("all");
+    setEvSearch("");
+    setEvPage(1);
+    MirasimPowertoolsBusV1.setTab("requests");
   };
 
-  const tabs = [
-    { id: "overview", label: "概览" },
-    { id: "requests", label: "请求事件" },
-    { id: "errors", label: "错误事件" },
-    { id: "quota", label: "额度" },
-    { id: "pricing", label: "价格" },
-    { id: "settings", label: "设置" },
-  ];
+  const applySetting = patch => {
+    setSaveNotice("保存中…");
+    MirasimPowertoolsBusV1.updateSettings(client || busState.activeClient, patch)
+      .then(() => {
+        setSaveNotice("已保存");
+        setTimeout(() => setSaveNotice(""), 1600);
+        if (tab === "overview" || tab === "quota") loadData(tab);
+      })
+      .catch(e => setError(e?.message || String(e)));
+  };
 
-  const renderWindowLabel = w => {
-    if (!w) return "";
-    const base = `${mptFmtDateFull(w.effFromMs)} - 现在`;
-    return w.resetAtMs ? `${base}（${mptFmtTimeShort(w.resetAtMs)} 重置）` : base;
+  const saveCustomPrice = () => {
+    const key = newPriceModel.trim().toLowerCase();
+    const inp = Number(newPriceIn);
+    const out = Number(newPriceOut);
+    const cr = newPriceCache === "" ? Number((inp * 0.1).toFixed(4)) : Number(newPriceCache);
+    if (!key || !Number.isFinite(inp) || !Number.isFinite(out) || inp < 0 || out < 0) return;
+    const next = { ...(settings.customPricing || {}), [key]: { input: inp, output: out, cacheRead: cr, cacheWrite: inp } };
+    applySetting({ customPricing: next });
+    setNewPriceModel(""); setNewPriceIn(""); setNewPriceOut(""); setNewPriceCache("");
+  };
+
+  const removeCustomPrice = key => {
+    const next = { ...(settings.customPricing || {}) };
+    delete next[key];
+    applySetting({ customPricing: next });
+  };
+
+  const fmtVal = (metric, val) => {
+    if (metric === "cost") return mptFmtMoney(val, currency, fxRate);
+    if (metric === "requests") return mptFmtCompact(val);
+    return mptFmtCompact(val);
   };
 
   const renderOverview = () => {
-    if (!overview) return jsx.jsx("div", { className: "mpt-card", style: { textAlign: "center", padding: 48, color: "var(--mpt-muted)" }, children: loading ? "正在汇总多智能体用量数据…" : (error || "暂无数据") });
-    const s = overview.summary;
-    const hm = overview.heatmap;
-    const hmMax = heatMetric === "tokens" ? hm.maxTok : heatMetric === "requests" ? hm.maxReq : hm.maxCost;
-    const cellColor = val => {
-      if (!val || hmMax <= 0) return "var(--mpt-heat-0)";
-      const ratio = val / hmMax;
-      if (ratio < 0.2) return "var(--mpt-heat-1)";
-      if (ratio < 0.45) return "var(--mpt-heat-2)";
-      if (ratio < 0.75) return "var(--mpt-heat-3)";
-      return "var(--mpt-heat-4)";
+    const ov = overview;
+    const s = ov?.summary || {
+      requests: 0, success: 0, errors: 0, retries: 0, overallSuccessRate: 100,
+      totalTokens: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0,
+      cacheHitRate: 0, costUsd: 0, avgCostUsd: 0, pricedCalls: 0, totalCalls: 0,
     };
-    const tickIdxs = [0, 55, 111, 167, hm.cells.length - 1];
+    const w = ov?.window;
+    const spanMs = w ? Math.max(3600e3, (w.effToMs || Date.now()) - (w.effFromMs || 0)) : 86400e3;
+    const showTimeAxis = spanMs <= 3 * 86400e3;
+    const winDesc = w
+      ? `${mptFmtDateFull(w.effFromMs)} - 现在${w.resetAtMs ? ` (${mptFmtDateFull(w.resetAtMs).slice(5)} 重置)` : ""}`
+      : "";
+
+    const hm = ov?.heatmap;
+    const hmMax = heatMetric === "tokens" ? (hm?.maxTok || 0) : heatMetric === "requests" ? (hm?.maxReq || 0) : (hm?.maxCost || 0);
+    const hmTicks = w ? [0, 0.25, 0.5, 0.75, 1].map(f => mptFmtAxisTick(w.effFromMs + f * spanMs, showTimeAxis)) : [];
+
+    const projects = ov?.projects || [];
+    const projMetricKey = projMetric === "cost" ? "costUsd" : projMetric === "requests" ? "requests" : "tokens";
+    const projMetricLabel = projMetric === "cost" ? `费用 (${currency})` : projMetric === "requests" ? "请求" : "Token";
+    const selectedProject = selectedProjectId ? projects.find(p => p.id === selectedProjectId) : null;
+    const projTotal = projects.reduce((acc, p) => acc + (Number(p[projMetricKey]) || 0), 0);
+    const projCenterVal = selectedProject
+      ? fmtVal(projMetric, selectedProject[projMetricKey])
+      : fmtVal(projMetric, projTotal);
+    const projCenterLabel = selectedProject ? selectedProject.name : projMetricLabel;
+    const visibleProjects = projectsExpanded ? projects : projects.slice(0, 6);
+    const projAxisTicks = w ? [0, 0.5, 1].map(f => mptFmtAxisTick(w.effFromMs + f * spanMs, showTimeAxis)) : [];
+
+    const modelStats = ov?.modelStats || [];
+
     return jsx.jsxs(React.Fragment, {
       children: [
+        /* Filter Bar */
         jsx.jsxs("div", {
           className: "mpt-filter-bar",
           children: [
             jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" },
+              className: "mpt-filter-left",
               children: [
                 jsx.jsxs("select", {
                   className: "mpt-select",
                   value: range,
-                  onChange: e => { setRange(e.target.value); setEvPage(1); },
+                  onChange: e => setRange(e.target.value),
                   children: [
                     jsx.jsx("option", { value: "week_window", children: "本轮周限额内用量" }),
                     jsx.jsx("option", { value: "24h", children: "最近 24 小时" }),
-                    jsx.jsx("option", { value: "7d", children: "近 7 天" }),
-                    jsx.jsx("option", { value: "30d", children: "近 30 天" }),
-                    jsx.jsx("option", { value: "all", children: "全部历史" }),
+                    jsx.jsx("option", { value: "7d", children: "最近 7 天" }),
+                    jsx.jsx("option", { value: "30d", children: "最近 30 天" }),
+                    jsx.jsx("option", { value: "all", children: "全部记录" }),
                   ],
                 }),
-                jsx.jsx("span", { style: { fontSize: 12.5, color: "var(--mpt-muted)", fontVariantNumeric: "tabular-nums" }, children: renderWindowLabel(overview.window) }),
+                winDesc && jsx.jsx("span", { className: "mpt-window-note", children: winDesc }),
               ],
             }),
-            jsx.jsx("div", {
-              className: "mpt-agent-pills",
-              children: (overview.agents || []).map(ag => jsx.jsx("button", {
+            (ov?.agents?.length || 0) > 2 && jsx.jsx("div", {
+              className: "mpt-seg",
+              children: ov.agents.map(a => jsx.jsx("button", {
                 type: "button",
-                className: "mpt-agent-pill",
-                "data-active": agentFilter === ag.id ? "true" : "false",
-                onClick: () => { setAgentFilter(ag.id); setEvPage(1); },
-                children: `${ag.id === "all" ? "全部智能体" : ag.id} (${ag.count})`,
-              }, ag.id)),
+                className: "mpt-seg-btn",
+                "aria-pressed": agentFilter === a.id ? "true" : "false",
+                onClick: () => setAgentFilter(a.id),
+                children: a.id === "all" ? `全部 (${a.count})` : `${a.id} (${a.count})`,
+              }, a.id)),
             }),
           ],
         }),
+
+        overviewModelFilter !== "all" && jsx.jsx("div", {
+          className: "mpt-active-chips",
+          children: jsx.jsxs("span", {
+            className: "mpt-chip",
+            children: [
+              jsx.jsx("span", { children: `模型: ${overviewModelFilter}` }),
+              jsx.jsx("button", {
+                type: "button", className: "mpt-chip-x", "aria-label": "清除模型筛选",
+                onClick: () => setOverviewModelFilter("all"),
+                children: "×",
+              }),
+            ],
+          }),
+        }),
+
+        /* 3 KPI Metric Cards */
         jsx.jsxs("div", {
-          className: "mpt-kpi-grid",
+          className: "mpt-metrics",
           children: [
             jsx.jsxs("div", {
-              className: "mpt-card",
+              className: "mpt-card mpt-metric",
               children: [
-                jsx.jsxs("div", { className: "mpt-card-head", children: [jsx.jsx("span", { className: "mpt-card-title", children: "请求次数" }), jsx.jsx("span", { className: "mpt-brand-icon", style: { width: 26, height: 26, fontSize: 12 }, children: "⇄" })] }),
-                jsx.jsx("div", { className: "mpt-kpi-val", children: mptFmtCompact(s.requests) }),
                 jsx.jsxs("div", {
-                  className: "mpt-kpi-sub",
+                  className: "mpt-metric-top",
                   children: [
-                    jsx.jsxs("span", { style: { color: "var(--mpt-green)" }, children: [jsx.jsx("span", { className: "mpt-dot", style: { background: "var(--mpt-green)" } }), `${s.success} 成功`] }),
-                    jsx.jsxs("span", { style: { color: s.errors > 0 ? "var(--mpt-red)" : "var(--mpt-muted)" }, children: [jsx.jsx("span", { className: "mpt-dot", style: { background: s.errors > 0 ? "var(--mpt-red)" : "var(--mpt-muted)" } }), `${s.errors} 错误`] }),
+                    jsx.jsx("span", { className: "mpt-metric-label", children: "请求次数" }),
+                    jsx.jsx("span", {
+                      className: "mpt-metric-icon",
+                      children: jsx.jsxs("svg", {
+                        width: 15, height: 15, viewBox: "0 0 16 16", fill: "none",
+                        stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+                        children: [
+                          jsx.jsx("path", { d: "M3 5.5h8.5M9.5 3.5l2 2-2 2" }),
+                          jsx.jsx("path", { d: "M13 10.5H4.5M6.5 8.5l-2 2 2 2" }),
+                        ],
+                      }),
+                    }),
                   ],
                 }),
-                jsx.jsx("div", { className: "mpt-kpi-sub", children: `${s.retries} 重试错误${s.avgTps != null ? ` · 均速 ${s.avgTps} tok/s` : ""}` }),
-                jsx.jsx(MirasimPowertoolsSparklineV1, { values: overview.sparklines.requests, color: "#3B82F6", idSuffix: "req" }),
+                jsx.jsx("div", { className: "mpt-value", children: mptFmtCompact(s.requests) }),
+                jsx.jsxs("div", {
+                  className: "mpt-metric-sub",
+                  children: [
+                    jsx.jsxs("span", {
+                      className: "mpt-status-inline",
+                      children: [
+                        jsx.jsxs("span", { className: "mpt-dot-ok", children: [jsx.jsx("span", { className: "mpt-dot", style: { background: "var(--mpt-ok-dot)" } }), `${s.success} 成功`] }),
+                        jsx.jsxs("span", { className: "mpt-dot-err", children: [jsx.jsx("span", { className: "mpt-dot", style: { background: "var(--mpt-err-dot)" } }), `${s.errors} 错误`] }),
+                      ],
+                    }),
+                    jsx.jsx("span", { children: `${s.retries} 重试错误` }),
+                  ],
+                }),
+                jsx.jsx(MirasimPowertoolsSparklineV1, { values: ov?.sparklines?.requests, idSuffix: "req" }),
               ],
             }),
+
             jsx.jsxs("div", {
-              className: "mpt-card",
+              className: "mpt-card mpt-metric",
               children: [
-                jsx.jsxs("div", { className: "mpt-card-head", children: [jsx.jsx("span", { className: "mpt-card-title", children: "累计 Token" }), jsx.jsx("span", { className: "mpt-brand-icon", style: { width: 26, height: 26, fontSize: 12 }, children: "▤" })] }),
-                jsx.jsx("div", { className: "mpt-kpi-val", children: mptFmtCompact(s.totalTokens) }),
-                jsx.jsx("div", { className: "mpt-kpi-sub", children: `${mptFmtCompact(s.inputTokens)} 输入 / ${mptFmtCompact(s.outputTokens)} 输出` }),
-                jsx.jsxs("div", { className: "mpt-kpi-sub", children: ["缓存命中 ", jsx.jsx("strong", { style: { color: "var(--mpt-green)" }, children: `${s.cacheHitRate}%` }), ` (${mptFmtCompact(s.cacheReadTokens)})`] }),
-                jsx.jsx(MirasimPowertoolsSparklineV1, { values: overview.sparklines.tokens, color: "#2563EB", idSuffix: "tok" }),
+                jsx.jsxs("div", {
+                  className: "mpt-metric-top",
+                  children: [
+                    jsx.jsx("span", { className: "mpt-metric-label", children: "累计 Token" }),
+                    jsx.jsx("span", {
+                      className: "mpt-metric-icon",
+                      children: jsx.jsxs("svg", {
+                        width: 15, height: 15, viewBox: "0 0 16 16", fill: "none",
+                        stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+                        children: [
+                          jsx.jsx("path", { d: "M8 2.5L2.5 5.5 8 8.5l5.5-3L8 2.5z" }),
+                          jsx.jsx("path", { d: "M2.5 8.5L8 11.5l5.5-3" }),
+                          jsx.jsx("path", { d: "M2.5 11.2L8 14.2l5.5-3" }),
+                        ],
+                      }),
+                    }),
+                  ],
+                }),
+                jsx.jsx("div", { className: "mpt-value", children: mptFmtCompact(s.totalTokens) }),
+                jsx.jsxs("div", {
+                  className: "mpt-metric-sub",
+                  children: [
+                    jsx.jsx("span", { children: `${mptFmtCompact((s.inputTokens || 0) + (s.cacheReadTokens || 0))} 输入 / ${mptFmtCompact(s.outputTokens)} 输出` }),
+                    jsx.jsxs("span", {
+                      children: [
+                        "缓存命中 ",
+                        jsx.jsx("span", { style: { color: "var(--mpt-ok)", fontWeight: 500 }, children: `${s.cacheHitRate}%` }),
+                        ` (${mptFmtCompact(s.cacheReadTokens)})`,
+                      ],
+                    }),
+                  ],
+                }),
+                jsx.jsx(MirasimPowertoolsSparklineV1, { values: ov?.sparklines?.tokens, idSuffix: "tok" }),
               ],
             }),
+
             jsx.jsxs("div", {
-              className: "mpt-card",
+              className: "mpt-card mpt-metric",
               children: [
-                jsx.jsxs("div", { className: "mpt-card-head", children: [jsx.jsx("span", { className: "mpt-card-title", children: "费用" }), jsx.jsx("span", { className: "mpt-brand-icon", style: { width: 26, height: 26, fontSize: 12 }, children: currency === "CNY" ? "¥" : "$" })] }),
-                jsx.jsx("div", { className: "mpt-kpi-val", children: fmtMoney(s.costUsd) }),
-                jsx.jsx("div", { className: "mpt-kpi-sub", children: `单次均价 ${fmtMoney(s.avgCostUsd)}` }),
-                jsx.jsx("div", { className: "mpt-kpi-sub", children: `已定价 ${s.pricedCalls} / ${s.totalCalls} 次请求` }),
-                jsx.jsx(MirasimPowertoolsSparklineV1, { values: overview.sparklines.cost, color: "#1D4ED8", idSuffix: "cost" }),
+                jsx.jsxs("div", {
+                  className: "mpt-metric-top",
+                  children: [
+                    jsx.jsx("span", { className: "mpt-metric-label", children: "费用" }),
+                    jsx.jsx("span", {
+                      className: "mpt-metric-icon",
+                      children: jsx.jsxs("svg", {
+                        width: 15, height: 15, viewBox: "0 0 16 16", fill: "none",
+                        stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round",
+                        children: [
+                          jsx.jsx("rect", { x: 3, y: 2.5, width: 10, height: 11, rx: 2 }),
+                          jsx.jsx("path", { d: "M5.5 6h5M5.5 8.5h5M5.5 11h3" }),
+                        ],
+                      }),
+                    }),
+                  ],
+                }),
+                jsx.jsx("div", { className: "mpt-value", children: mptFmtMoney(s.costUsd, currency, fxRate) }),
+                jsx.jsxs("div", {
+                  className: "mpt-metric-sub",
+                  children: [
+                    jsx.jsx("span", { children: `单次均价 ${mptFmtMoney(s.avgCostUsd, currency, fxRate)}` }),
+                    jsx.jsx("span", { children: `已定价 ${s.pricedCalls} / ${s.totalCalls} 次请求` }),
+                  ],
+                }),
+                jsx.jsx(MirasimPowertoolsSparklineV1, { values: ov?.sparklines?.cost, idSuffix: "cost" }),
               ],
             }),
           ],
         }),
+
+        /* Heatmap Card (7 x 53 column-major) */
         jsx.jsxs("div", {
           className: "mpt-card",
           children: [
             jsx.jsxs("div", {
               className: "mpt-card-head",
               children: [
-                jsx.jsx("span", { className: "mpt-card-title", children: "用量热力图" }),
-                jsx.jsx("div", {
-                  className: "mpt-tabs",
+                jsx.jsx("h2", { children: "用量热力图" }),
+                jsx.jsxs("div", {
+                  className: "mpt-seg",
                   children: [
-                    { id: "tokens", label: "Token" },
-                    { id: "requests", label: "请求" },
-                    { id: "costUsd", label: "费用" },
-                  ].map(m => jsx.jsx("button", {
-                    type: "button",
-                    className: "mpt-tab",
-                    style: { padding: "3px 10px", fontSize: 11.5 },
-                    "data-active": heatMetric === m.id ? "true" : "false",
-                    onClick: () => setHeatMetric(m.id),
-                    children: m.label,
-                  }, m.id)),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": heatMetric === "tokens" ? "true" : "false", onClick: () => setHeatMetric("tokens"), children: "Token" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": heatMetric === "requests" ? "true" : "false", onClick: () => setHeatMetric("requests"), children: "请求" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": heatMetric === "cost" ? "true" : "false", onClick: () => setHeatMetric("cost"), children: "费用" }),
+                  ],
                 }),
               ],
             }),
-            jsx.jsx("div", {
-              className: "mpt-heat-grid",
-              children: hm.cells.map((cell, idx) => jsx.jsx("div", {
-                className: "mpt-heat-cell",
-                style: { background: cellColor(cell[heatMetric]) },
-                title: `${mptFmtTimeShort(cell.startMs)} - ${mptFmtTimeShort(cell.endMs)}\nToken: ${mptFmtCompact(cell.tokens)} · 请求: ${cell.requests} · 费用: ${fmtMoney(cell.costUsd)}`,
-              }, idx)),
-            }),
-            jsx.jsx("div", {
-              className: "mpt-heat-axis",
-              children: tickIdxs.map((ti, k) => jsx.jsx("span", { children: hm.cells[ti] ? mptFmtTimeShort(hm.cells[ti].startMs) : "" }, k)),
+            jsx.jsxs("div", {
+              className: "mpt-heat",
+              children: [
+                jsx.jsx("div", {
+                  className: "mpt-heat-grid",
+                  children: (hm?.cells || []).map((cell, i) => {
+                    const v = heatMetric === "tokens" ? cell.tokens : heatMetric === "requests" ? cell.requests : cell.costUsd;
+                    const lv = v <= 0 || hmMax <= 0 ? 0 : Math.min(4, Math.ceil((v / hmMax) * 4));
+                    const op = lv > 0 ? (0.20 + 0.80 * (lv / 4)).toFixed(2) : null;
+                    const tip = `${mptFmtDateFull(cell.startMs)}\nToken: ${mptFmtCompact(cell.tokens)} · 请求: ${cell.requests} · 费用: ${mptFmtMoney(cell.costUsd, currency, fxRate)}`;
+                    return jsx.jsx("div", {
+                      className: "mpt-heat-cell",
+                      title: tip,
+                      style: op ? { background: "var(--mpt-accent)", opacity: op } : undefined,
+                    }, i);
+                  }),
+                }),
+                hmTicks.length > 0 && jsx.jsx("div", {
+                  className: "mpt-heat-axis",
+                  children: hmTicks.map((t, i) => jsx.jsx("span", { children: t }, i)),
+                }),
+              ],
             }),
           ],
         }),
+
+        /* Model Health Timeline (32 slots) */
         jsx.jsxs("div", {
           className: "mpt-card",
           children: [
             jsx.jsxs("div", {
               className: "mpt-card-head",
               children: [
-                jsx.jsx("span", { className: "mpt-card-title", children: "模型健康时间线" }),
-                jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-muted)", fontVariantNumeric: "tabular-nums" }, children: `${s.overallSuccessRate}% 成功` }),
+                jsx.jsx("h2", { children: "模型健康时间线" }),
+                jsx.jsx("span", { className: "mpt-muted", style: { fontVariantNumeric: "tabular-nums" }, children: `${s.overallSuccessRate}% 成功` }),
               ],
             }),
-            overview.modelHealth.length === 0
-              ? jsx.jsx("div", { style: { color: "var(--mpt-muted)", fontSize: 12.5, padding: "10px 0" }, children: "当前时间窗口内暂无模型调用记录" })
-              : overview.modelHealth.map(row => jsx.jsxs("div", {
-                className: "mpt-health-row",
-                children: [
-                  jsx.jsx("span", { style: { fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--mpt-ink)" }, title: row.model, children: row.model }),
-                  jsx.jsx("div", {
-                    className: "mpt-health-slots",
-                    children: row.slots.map((sl, si) => jsx.jsx("div", {
-                      className: "mpt-health-slot",
-                      style: {
-                        background: sl.status === "ok" ? "#4ade80" : sl.status === "err" ? "#ef4444" : sl.status === "warn" ? "#f59e0b" : "var(--mpt-slot-empty)",
-                        opacity: sl.status === "ok" ? 0.85 : 1,
-                      },
-                      title: `${row.model}\n${mptFmtTimeShort(sl.startMs)} - ${mptFmtTimeShort(sl.endMs)}\n成功: ${sl.ok} · 错误: ${sl.err} · 重试: ${sl.retries}`,
-                    }, si)),
-                  }),
-                  jsx.jsx("span", { style: { textAlign: "right", fontSize: 12.5, fontVariantNumeric: "tabular-nums", color: "var(--mpt-ink-2)" }, children: `${row.successRate}%` }),
-                ],
-              }, row.model)),
+            jsx.jsx("div", {
+              className: "mpt-health",
+              children: (ov?.modelHealth || []).length === 0
+                ? jsx.jsx("div", { className: "mpt-muted", style: { padding: "6px 0" }, children: "当前时间窗口内暂无请求数据。" })
+                : ov.modelHealth.map(m => jsx.jsxs("div", {
+                  className: "mpt-health-row",
+                  children: [
+                    jsx.jsx("span", { className: "mpt-label", title: m.model, children: m.model }),
+                    jsx.jsx("div", {
+                      className: "mpt-health-rail",
+                      children: m.slots.map((slot, si) => jsx.jsx("div", {
+                        className: "mpt-health-cell",
+                        "data-s": slot.status,
+                        title: `${m.model} (${mptFmtDateFull(slot.startMs)})\n成功 ${slot.ok} / 错误 ${slot.err}${slot.retries ? ` / 重试 ${slot.retries}` : ""}`,
+                      }, si)),
+                    }),
+                    jsx.jsx("span", { className: "mpt-num", children: `${m.successRate}%` }),
+                  ],
+                }, m.model)),
+            }),
           ],
         }),
+
+        /* Token & Cost Distribution Donuts */
         jsx.jsxs("div", {
-          className: "mpt-donut-grid",
+          className: "mpt-grid2",
           children: [
             jsx.jsxs("div", {
               className: "mpt-card",
               children: [
-                jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("span", { className: "mpt-card-title", children: "Token 分布" }) }),
+                jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "Token 分布" }) }),
                 jsx.jsx(MirasimPowertoolsDonutV1, {
-                  items: overview.distribution,
+                  items: ov?.distribution || [],
                   valueKey: "tokens",
                   centerTop: mptFmtCompact(s.totalTokens),
                   centerBottom: "Token",
-                  formatVal: mptFmtCompact,
+                  formatVal: v => mptFmtCompact(v),
+                  selectedKey: overviewModelFilter !== "all" ? overviewModelFilter : null,
+                  onSelect: m => setOverviewModelFilter(prev => prev === m ? "all" : m),
                 }),
               ],
             }),
             jsx.jsxs("div", {
               className: "mpt-card",
               children: [
-                jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("span", { className: "mpt-card-title", children: "费用分布" }) }),
+                jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "费用分布" }) }),
                 jsx.jsx(MirasimPowertoolsDonutV1, {
-                  items: [...overview.distribution].sort((a, b) => b.costUsd - a.costUsd),
+                  items: ov?.distribution || [],
                   valueKey: "costUsd",
-                  centerTop: fmtMoney(s.costUsd),
+                  centerTop: mptFmtMoney(s.costUsd, currency, fxRate),
                   centerBottom: `费用 (${currency})`,
-                  formatVal: fmtMoney,
+                  formatVal: v => mptFmtMoney(v, currency, fxRate),
+                  selectedKey: overviewModelFilter !== "all" ? overviewModelFilter : null,
+                  onSelect: m => setOverviewModelFilter(prev => prev === m ? "all" : m),
                 }),
               ],
+            }),
+          ],
+        }),
+
+        /* Project Usage Breakdown Card (exact parity with Screenshot 2!) */
+        projects.length > 0 && jsx.jsxs("div", {
+          className: "mpt-card",
+          "data-testid": "mirasim-powertools-projects",
+          children: [
+            jsx.jsxs("div", {
+              className: "mpt-card-head",
+              children: [
+                jsx.jsx("h2", { children: "项目用量统计" }),
+                jsx.jsxs("div", {
+                  className: "mpt-seg",
+                  children: [
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": projMetric === "tokens" ? "true" : "false", onClick: () => setProjMetric("tokens"), children: "Token" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": projMetric === "requests" ? "true" : "false", onClick: () => setProjMetric("requests"), children: "请求" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": projMetric === "cost" ? "true" : "false", onClick: () => setProjMetric("cost"), children: "费用" }),
+                  ],
+                }),
+              ],
+            }),
+            jsx.jsxs("div", {
+              className: "mpt-projects",
+              children: [
+                jsx.jsxs("div", {
+                  className: "mpt-project-donut-wrap",
+                  children: [
+                    jsx.jsx(MirasimPowertoolsDonutV1, {
+                      items: projects,
+                      valueKey: projMetricKey,
+                      centerTop: projCenterVal,
+                      centerBottom: projCenterLabel,
+                      formatVal: v => fmtVal(projMetric, v),
+                      large: true,
+                      selectedKey: selectedProjectId,
+                      onSelect: pid => setSelectedProjectId(prev => prev === pid ? null : pid),
+                    }),
+                    selectedProject && jsx.jsxs("span", {
+                      className: "mpt-chip",
+                      children: [
+                        jsx.jsx("span", { children: selectedProject.name }),
+                        jsx.jsx("button", {
+                          type: "button", className: "mpt-chip-x", "aria-label": "返回全部项目",
+                          onClick: () => setSelectedProjectId(null),
+                          children: "×",
+                        }),
+                      ],
+                    }),
+                  ],
+                }),
+                jsx.jsxs("div", {
+                  className: "mpt-project-list",
+                  children: [
+                    visibleProjects.map(p => {
+                      const val = Number(p[projMetricKey]) || 0;
+                      const pct = projTotal > 0 ? ((val * 100) / projTotal).toFixed(1) + "%" : "0.0%";
+                      const bVals = (p.buckets || []).map(b => projMetric === "cost" ? b.costUsd : projMetric === "requests" ? b.requests : b.tokens);
+                      const bMax = Math.max(1e-9, ...bVals);
+                      const isSel = selectedProjectId === p.id;
+                      return jsx.jsxs("div", {
+                        className: "mpt-project-row",
+                        "data-selected": isSel ? "true" : undefined,
+                        onClick: () => setSelectedProjectId(prev => prev === p.id ? null : p.id),
+                        children: [
+                          jsx.jsxs("div", {
+                            className: "mpt-project-head",
+                            children: [
+                              jsx.jsxs("span", {
+                                className: "mpt-project-name",
+                                title: p.path || p.name,
+                                children: [
+                                  jsx.jsx("span", { className: "mpt-dot", style: { background: p.color } }),
+                                  jsx.jsx("span", { className: "mpt-label", children: p.name }),
+                                  jsx.jsx("span", { className: "mpt-project-share", children: pct }),
+                                ],
+                              }),
+                              jsx.jsxs("span", {
+                                className: "mpt-project-stats",
+                                children: [
+                                  jsx.jsx("span", { children: projMetric === "cost" && !p.priced ? "-" : fmtVal(projMetric, val) }),
+                                  jsx.jsx("span", { className: "mpt-muted", children: projMetric === "requests" ? `${mptFmtCompact(p.tokens)} Token` : `${mptFmtCompact(p.requests)} 次` }),
+                                  jsx.jsx("button", {
+                                    type: "button",
+                                    className: "mpt-drill-btn",
+                                    title: "在请求事件中查看该项目",
+                                    onClick: e => { e.stopPropagation(); drillToRequests({ projectId: p.id, projectLabel: p.name }); },
+                                    children: jsx.jsx(MptIconDrill, { size: 12 }),
+                                  }),
+                                ],
+                              }),
+                            ],
+                          }),
+                          jsx.jsx("div", {
+                            className: "mpt-project-heat",
+                            children: (p.buckets || []).map((b, bi) => {
+                              const bv = bVals[bi] || 0;
+                              const op = bv > 0 ? (0.22 + 0.78 * (Math.ceil((bv / bMax) * 4) / 4)).toFixed(2) : null;
+                              return jsx.jsx("span", {
+                                className: "mpt-project-cell",
+                                title: `${p.name}\n${mptFmtDateFull(b.startMs)}: ${fmtVal(projMetric, bv)}`,
+                                style: op ? { background: "var(--mpt-accent)", opacity: op } : undefined,
+                              }, bi);
+                            }),
+                          }),
+                        ],
+                      }, p.id);
+                    }),
+                    projAxisTicks.length > 0 && jsx.jsx("div", {
+                      className: "mpt-project-axis",
+                      children: projAxisTicks.map((t, i) => jsx.jsx("span", { children: t }, i)),
+                    }),
+                    projects.length > 6 && jsx.jsx("button", {
+                      type: "button",
+                      className: "mpt-btn",
+                      style: { alignSelf: "flex-start", height: 28, fontSize: 12, marginTop: 2 },
+                      onClick: () => setProjectsExpanded(v => !v),
+                      children: projectsExpanded ? "收起" : `展开全部 ${projects.length} 个项目`,
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          ],
+        }),
+
+        /* Model Data Table Card (exact parity with Screenshot 2!) */
+        modelStats.length > 0 && jsx.jsxs("div", {
+          className: "mpt-card",
+          "data-testid": "mirasim-powertools-model-table",
+          children: [
+            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "模型数据" }) }),
+            jsx.jsx("div", {
+              className: "mpt-table-wrap",
+              children: jsx.jsxs("table", {
+                className: "mpt-table",
+                children: [
+                  jsx.jsx("thead", {
+                    children: jsx.jsxs("tr", {
+                      children: [
+                        jsx.jsx("th", { children: "模型" }),
+                        jsx.jsx("th", { className: "num", children: "请求次数" }),
+                        jsx.jsx("th", { className: "num", children: "Token" }),
+                        jsx.jsx("th", { className: "num", children: "缓存命中" }),
+                        jsx.jsx("th", { className: "num", children: "费用" }),
+                        jsx.jsx("th", { className: "num", children: "平均首字" }),
+                        jsx.jsx("th", { className: "num", children: "平均速度" }),
+                        jsx.jsx("th", { className: "num", children: "峰值速度" }),
+                      ],
+                    }),
+                  }),
+                  jsx.jsx("tbody", {
+                    children: modelStats.map(m => jsx.jsxs("tr", {
+                      style: { cursor: "pointer" },
+                      onClick: () => setOverviewModelFilter(prev => prev === m.model ? "all" : m.model),
+                      children: [
+                        jsx.jsx("td", {
+                          children: jsx.jsxs("div", {
+                            style: { display: "flex", alignItems: "center", gap: 8 },
+                            children: [
+                              jsx.jsx("span", { className: "mpt-dot", style: { background: m.color } }),
+                              jsx.jsx("span", { style: { fontWeight: 500 }, children: m.model }),
+                              jsx.jsx("button", {
+                                type: "button",
+                                className: "mpt-drill-btn",
+                                title: "在请求事件中查看该模型",
+                                onClick: e => { e.stopPropagation(); drillToRequests({ model: m.model }); },
+                                children: jsx.jsx(MptIconDrill, { size: 12 }),
+                              }),
+                            ],
+                          }),
+                        }),
+                        jsx.jsx("td", { className: "num", children: mptFmtCompact(m.calls) }),
+                        jsx.jsx("td", { className: "num", children: mptFmtCompact(m.tokens) }),
+                        jsx.jsx("td", {
+                          className: "num",
+                          style: { color: m.cacheHitRate != null && m.cacheHitRate >= 80 ? "var(--mpt-ok)" : undefined, fontWeight: 500 },
+                          children: m.cacheHitRate != null ? `${m.cacheHitRate.toFixed(1)}%` : "-",
+                        }),
+                        jsx.jsx("td", { className: "num", children: m.priced ? mptFmtMoney(m.costUsd, currency, fxRate) : "-" }),
+                        jsx.jsx("td", { className: "num", children: m.avgTtftMs != null ? mptFmtDurSec(m.avgTtftMs) : "-" }),
+                        jsx.jsx("td", { className: "num", children: m.avgTps != null ? `${m.avgTps.toFixed(1)} tok/s` : "-" }),
+                        jsx.jsx("td", { className: "num", children: m.peakTps != null ? `${m.peakTps.toFixed(1)} tok/s` : "-" }),
+                      ],
+                    }, m.model)),
+                  }),
+                ],
+              }),
             }),
           ],
         }),
@@ -1069,129 +2830,221 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
     });
   };
 
-  const renderEvents = () => {
+  const renderEvents = isErrors => {
     const rows = eventsData?.rows || [];
     const models = eventsData?.models || [];
-    return jsx.jsxs("div", {
-      className: "mpt-card",
+    const sessions = eventsData?.sessions || [];
+    const hasChips = evProject !== "all" || evModel !== "all" || evSession !== "all" || (!isErrors && evStatus !== "all");
+    return jsx.jsxs(React.Fragment, {
       children: [
         jsx.jsxs("div", {
           className: "mpt-filter-bar",
-          style: { marginBottom: 12 },
           children: [
             jsx.jsxs("div", {
-              style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" },
+              className: "mpt-search",
               children: [
+                jsx.jsx(MptIconSearch, { size: 14 }),
                 jsx.jsx("input", {
-                  className: "mpt-input",
-                  style: { width: 210 },
-                  placeholder: "搜索模型、报错或会话 ID…",
+                  placeholder: "搜索事件",
                   value: evSearch,
-                  onChange: e => { setEvSearch(e.target.value); setEvPage(1); },
+                  onChange: e => setEvSearch(e.target.value),
+                  onKeyDown: e => { if (e.key === "Enter") { setEvPage(1); loadData(tab); } },
                 }),
-                jsx.jsxs("select", {
-                  className: "mpt-select",
-                  value: evModel,
-                  onChange: e => { setEvModel(e.target.value); setEvPage(1); },
+              ],
+            }),
+            jsx.jsxs("select", {
+              className: "mpt-select",
+              value: evModel,
+              onChange: e => { setEvModel(e.target.value); setEvPage(1); },
+              children: [
+                jsx.jsx("option", { value: "all", children: "全部模型" }),
+                models.map(m => jsx.jsx("option", { value: m, children: m }, m)),
+              ],
+            }),
+            jsx.jsxs("select", {
+              className: "mpt-select",
+              value: evSession,
+              onChange: e => { setEvSession(e.target.value); setEvPage(1); },
+              style: { maxWidth: 180 },
+              children: [
+                jsx.jsx("option", { value: "all", children: "全部会话" }),
+                sessions.map(s => jsx.jsx("option", { value: s.id, children: `${s.label} (${s.count})` }, s.id)),
+              ],
+            }),
+            !isErrors && jsx.jsxs("select", {
+              className: "mpt-select",
+              value: evStatus,
+              onChange: e => { setEvStatus(e.target.value); setEvPage(1); },
+              children: [
+                jsx.jsx("option", { value: "all", children: "全部结果" }),
+                jsx.jsx("option", { value: "success", children: "成功" }),
+                jsx.jsx("option", { value: "error", children: "错误" }),
+                jsx.jsx("option", { value: "cache-drop", children: "缓存掉落" }),
+              ],
+            }),
+          ],
+        }),
+
+        hasChips && jsx.jsxs("div", {
+          className: "mpt-active-chips",
+          children: [
+            evProject !== "all" && jsx.jsxs("span", {
+              className: "mpt-chip",
+              children: [
+                jsx.jsx("span", { children: `项目: ${evProjectLabel || evProject}` }),
+                jsx.jsx("button", { type: "button", className: "mpt-chip-x", onClick: () => { setEvProject("all"); setEvProjectLabel(""); setEvPage(1); }, children: "×" }),
+              ],
+            }),
+            evModel !== "all" && jsx.jsxs("span", {
+              className: "mpt-chip",
+              children: [
+                jsx.jsx("span", { children: `模型: ${evModel}` }),
+                jsx.jsx("button", { type: "button", className: "mpt-chip-x", onClick: () => { setEvModel("all"); setEvPage(1); }, children: "×" }),
+              ],
+            }),
+            evSession !== "all" && jsx.jsxs("span", {
+              className: "mpt-chip",
+              children: [
+                jsx.jsx("span", { children: `会话: ${evSession.slice(0, 8)}` }),
+                jsx.jsx("button", { type: "button", className: "mpt-chip-x", onClick: () => { setEvSession("all"); setEvPage(1); }, children: "×" }),
+              ],
+            }),
+            !isErrors && evStatus !== "all" && jsx.jsxs("span", {
+              className: "mpt-chip",
+              children: [
+                jsx.jsx("span", { children: `结果: ${evStatus}` }),
+                jsx.jsx("button", { type: "button", className: "mpt-chip-x", onClick: () => { setEvStatus("all"); setEvPage(1); }, children: "×" }),
+              ],
+            }),
+            jsx.jsx("button", {
+              type: "button",
+              className: "mpt-btn",
+              style: { height: 24, padding: "0 9px", fontSize: 11.5, borderRadius: 9999 },
+              onClick: () => { setEvProject("all"); setEvProjectLabel(""); setEvModel("all"); setEvSession("all"); setEvStatus("all"); setEvSearch(""); setEvPage(1); },
+              children: "清除筛选",
+            }),
+          ],
+        }),
+
+        jsx.jsxs("div", {
+          className: "mpt-card",
+          children: [
+            jsx.jsx("div", {
+              className: "mpt-table-wrap",
+              children: jsx.jsxs("table", {
+                className: "mpt-table",
+                children: [
+                  jsx.jsx("thead", {
+                    children: isErrors
+                      ? jsx.jsxs("tr", {
+                        children: [
+                          jsx.jsx("th", { children: "时间" }),
+                          jsx.jsx("th", { children: "模型" }),
+                          jsx.jsx("th", { children: "项目" }),
+                          jsx.jsx("th", { children: "结果" }),
+                          jsx.jsx("th", { className: "num", children: "重试" }),
+                          jsx.jsx("th", { children: "错误信息" }),
+                        ],
+                      })
+                      : jsx.jsxs("tr", {
+                        children: [
+                          jsx.jsx("th", { children: "时间" }),
+                          jsx.jsx("th", { children: "模型" }),
+                          jsx.jsx("th", { children: "结果" }),
+                          jsx.jsx("th", { className: "num", children: "速度 / 延迟" }),
+                          jsx.jsx("th", { className: "num", children: "输入" }),
+                          jsx.jsx("th", { className: "num", children: "缓存读取" }),
+                          jsx.jsx("th", { className: "num", children: "缓存命中率" }),
+                          jsx.jsx("th", { className: "num", children: "输出" }),
+                          jsx.jsx("th", { className: "num", children: jsx.jsx("span", { className: "mpt-cost-th", title: "按公开 API 单价与缓存读写倍率折算的参考费用", children: "费用" }) }),
+                        ],
+                      }),
+                  }),
+                  jsx.jsx("tbody", {
+                    children: rows.length === 0
+                      ? jsx.jsx("tr", { children: jsx.jsx("td", { colSpan: isErrors ? 6 : 9, className: "mpt-muted", style: { textAlign: "center", padding: 30 }, children: isErrors ? "当前窗口无错误或重试记录。" : "暂无匹配的请求记录。" }) })
+                      : rows.map(ev => {
+                        const hit = ev.cacheHitRate;
+                        const hitTone = ev.cacheDrop ? "drop" : hit != null ? (hit >= 80 ? "high" : hit < 30 ? "low" : undefined) : undefined;
+                        if (isErrors) {
+                          return jsx.jsxs("tr", {
+                            children: [
+                              jsx.jsx("td", { style: { whiteSpace: "nowrap", fontSize: 12, color: "var(--mpt-muted)" }, children: mptFmtEventTime(ev.ts) }),
+                              jsx.jsx("td", { style: { fontWeight: 500 }, children: ev.displayModel || ev.model }),
+                              jsx.jsx("td", { className: "mpt-muted", children: ev.projectName || "—" }),
+                              jsx.jsx("td", {
+                                children: jsx.jsxs("span", {
+                                  className: ev.ok ? "mpt-dot-ok" : "mpt-dot-err",
+                                  children: [jsx.jsx("span", { className: "mpt-dot", style: { background: ev.ok ? "var(--mpt-ok-dot)" : "var(--mpt-err-dot)" } }), ev.ok ? "重试后成功" : "错误"],
+                                }),
+                              }),
+                              jsx.jsx("td", { className: "num", children: ev.retries || 0 }),
+                              jsx.jsx("td", { style: { maxWidth: 380, wordBreak: "break-word", color: "var(--mpt-err)", fontSize: 12 }, children: ev.error || (ev.retryErrors || []).join(" | ") || "—" }),
+                            ],
+                          }, ev.id);
+                        }
+                        return jsx.jsxs("tr", {
+                          className: ev.cacheDrop ? "mpt-cache-drop-row" : undefined,
+                          children: [
+                            jsx.jsx("td", { style: { whiteSpace: "nowrap", fontSize: 12, color: "var(--mpt-muted)" }, title: mptFmtEventTime(ev.ts), children: mptFmtEventTime(ev.ts).slice(0, 16) }),
+                            jsx.jsx("td", { style: { fontWeight: 400 }, title: `${ev.displayModel || ev.model}${ev.projectName ? ` · ${ev.projectName}` : ""}`, children: ev.displayModel || ev.model }),
+                            jsx.jsx("td", {
+                              children: jsx.jsxs("span", {
+                                className: ev.ok ? "mpt-dot-ok" : "mpt-dot-err",
+                                children: [
+                                  jsx.jsx("span", { className: "mpt-dot", style: { background: ev.ok ? "var(--mpt-ok-dot)" : "var(--mpt-err-dot)" } }),
+                                  ev.ok ? "成功" : "错误",
+                                ],
+                              }),
+                            }),
+                            jsx.jsx("td", {
+                              className: "num",
+                              children: jsx.jsxs("div", {
+                                className: "mpt-speed-stack",
+                                children: [
+                                  jsx.jsx("span", { className: "mpt-speed-main", children: ev.tps != null ? `${ev.tps} tok/s` : "—" }),
+                                  jsx.jsx("span", { className: "mpt-speed-sub", children: mptFmtDurSec(ev.durationMs) }),
+                                ],
+                              }),
+                            }),
+                            jsx.jsx("td", { className: "num", children: mptFmtCompact(ev.inputTokens) }),
+                            jsx.jsx("td", { className: "num", children: mptFmtCompact(ev.cacheReadTokens) }),
+                            jsx.jsx("td", {
+                              className: "num",
+                              children: jsx.jsxs("div", {
+                                style: { display: "inline-flex", flexDirection: "column", alignItems: "flex-end" },
+                                children: [
+                                  jsx.jsx("span", {
+                                    className: "mpt-cache-hit",
+                                    "data-tone": hitTone,
+                                    children: hit != null ? `${hit.toFixed(1)}%` : "—",
+                                  }),
+                                  ev.cacheDrop && jsx.jsx("span", { className: "mpt-cache-drop-tag", children: "缓存掉落" }),
+                                ],
+                              }),
+                            }),
+                            jsx.jsx("td", { className: "num", children: mptFmtCompact(ev.outputTokens) }),
+                            jsx.jsx("td", { className: "num", children: ev.priced ? mptFmtMoneyShort(ev.costUsd, currency, fxRate) : "-" }),
+                          ],
+                        }, ev.id);
+                      }),
+                  }),
+                ],
+              }),
+            }),
+            eventsData && jsx.jsxs("div", {
+              style: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "10px 14px", borderTop: "1px solid var(--mpt-border)" },
+              children: [
+                jsx.jsx("span", { className: "mpt-muted", children: `共 ${eventsData.total} 条记录 · 第 ${eventsData.page} / ${eventsData.totalPages} 页` }),
+                jsx.jsxs("div", {
+                  style: { display: "flex", gap: 6 },
                   children: [
-                    jsx.jsx("option", { value: "all", children: "全部模型" }),
-                    models.map(m => jsx.jsx("option", { value: m, children: m }, m)),
-                  ],
-                }),
-                jsx.jsxs("select", {
-                  className: "mpt-select",
-                  value: range,
-                  onChange: e => { setRange(e.target.value); setEvPage(1); },
-                  children: [
-                    jsx.jsx("option", { value: "week_window", children: "本轮周限额" }),
-                    jsx.jsx("option", { value: "24h", children: "最近 24 小时" }),
-                    jsx.jsx("option", { value: "7d", children: "近 7 天" }),
-                    jsx.jsx("option", { value: "30d", children: "近 30 天" }),
-                    jsx.jsx("option", { value: "all", children: "全部" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-btn", disabled: evPage <= 1, onClick: () => setEvPage(p => Math.max(1, p - 1)), children: "上一页" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-btn", disabled: evPage >= (eventsData.totalPages || 1), onClick: () => setEvPage(p => p + 1), children: "下一页" }),
                   ],
                 }),
               ],
             }),
-            jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: `共 ${eventsData?.total ?? 0} 条记录` }),
-          ],
-        }),
-        jsx.jsx("div", {
-          style: { overflowX: "auto" },
-          children: jsx.jsxs("table", {
-            className: "mpt-table",
-            children: [
-              jsx.jsx("thead", {
-                children: jsx.jsxs("tr", {
-                  children: [
-                    jsx.jsx("th", { children: "时间" }),
-                    jsx.jsx("th", { children: "智能体" }),
-                    jsx.jsx("th", { children: "模型" }),
-                    jsx.jsx("th", { children: "状态" }),
-                    jsx.jsx("th", { children: "输入 / 缓存" }),
-                    jsx.jsx("th", { children: "输出" }),
-                    jsx.jsx("th", { children: "速度" }),
-                    jsx.jsx("th", { children: "耗时" }),
-                    jsx.jsx("th", { children: "费用" }),
-                  ],
-                }),
-              }),
-              jsx.jsx("tbody", {
-                children: rows.length === 0
-                  ? jsx.jsx("tr", { children: jsx.jsx("td", { colSpan: 9, style: { textAlign: "center", padding: 32, color: "var(--mpt-muted)" }, children: loading ? "加载中…" : "没有匹配的事件记录" }) })
-                  : rows.map(r => jsx.jsxs(React.Fragment, {
-                    children: [
-                      jsx.jsxs("tr", {
-                        children: [
-                          jsx.jsx("td", { style: { whiteSpace: "nowrap" }, children: mptFmtTimeShort(r.ts) }),
-                          jsx.jsx("td", { children: r.agent }),
-                          jsx.jsx("td", { style: { maxWidth: 200, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, title: r.rawModel || r.model, children: r.model }),
-                          jsx.jsx("td", {
-                            children: jsx.jsxs("span", {
-                              style: { color: r.ok ? "var(--mpt-green)" : "var(--mpt-red)", whiteSpace: "nowrap" },
-                              children: [jsx.jsx("span", { className: "mpt-dot", style: { background: r.ok ? "var(--mpt-green)" : "var(--mpt-red)" } }), r.ok ? (r.retries > 0 ? `成功(${r.retries}重试)` : "成功") : "错误"],
-                            }),
-                          }),
-                          jsx.jsx("td", { children: `${mptFmtCompact(r.inputTokens)} / ${mptFmtCompact(r.cacheReadTokens)}` }),
-                          jsx.jsx("td", { children: mptFmtCompact(r.outputTokens) }),
-                          jsx.jsx("td", { style: { color: mptSpeedColor(r.tps, "semantic"), fontWeight: 600 }, children: r.tps != null ? `${r.tps} tok/s` : "—" }),
-                          jsx.jsx("td", { children: mptFmtDur(r.durationMs) }),
-                          jsx.jsx("td", { children: fmtMoney(r.costUsd) }),
-                        ],
-                      }),
-                      (!r.ok || (r.retryErrors && r.retryErrors.length > 0)) && jsx.jsx("tr", {
-                        children: jsx.jsx("td", {
-                          colSpan: 9,
-                          style: { background: "rgba(220,38,38,0.06)", color: "var(--mpt-red)", fontSize: 11.5 },
-                          children: jsx.jsxs("div", {
-                            style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10 },
-                            children: [
-                              jsx.jsx("span", { style: { wordBreak: "break-word" }, children: r.error || (r.retryErrors || []).join(" | ") || "请求失败" }),
-                              jsx.jsx("button", {
-                                type: "button",
-                                className: "mpt-btn",
-                                style: { height: 24, fontSize: 11, flexShrink: 0 },
-                                onClick: () => {
-                                  const msg = r.error || (r.retryErrors || []).join("\n");
-                                  try { navigator.clipboard?.writeText(msg); setCopiedId(r.id); setTimeout(() => setCopiedId(null), 1500); } catch {}
-                                },
-                                children: copiedId === r.id ? "已复制" : "复制报错",
-                              }),
-                            ],
-                          }),
-                        }),
-                      }),
-                    ],
-                  }, r.id)),
-              }),
-            ],
-          }),
-        }),
-        eventsData && eventsData.totalPages > 1 && jsx.jsxs("div", {
-          style: { display: "flex", alignItems: "center", justifyContent: "flex-end", gap: 8, marginTop: 12 },
-          children: [
-            jsx.jsx("button", { type: "button", className: "mpt-btn", disabled: evPage <= 1, onClick: () => setEvPage(p => Math.max(1, p - 1)), children: "上一页" }),
-            jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: `第 ${evPage} / ${eventsData.totalPages} 页` }),
-            jsx.jsx("button", { type: "button", className: "mpt-btn", disabled: evPage >= eventsData.totalPages, onClick: () => setEvPage(p => Math.min(eventsData.totalPages, p + 1)), children: "下一页" }),
           ],
         }),
       ],
@@ -1200,7 +3053,8 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
 
   const renderQuota = () => {
     const q = quotaData;
-    if (!q) return jsx.jsx("div", { className: "mpt-card", style: { textAlign: "center", padding: 48, color: "var(--mpt-muted)" }, children: loading ? "正在读取额度信息…" : "暂无额度数据" });
+    const s = q?.summary;
+    const w = q?.window;
     return jsx.jsxs(React.Fragment, {
       children: [
         jsx.jsxs("div", {
@@ -1209,16 +3063,17 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
             jsx.jsxs("div", {
               className: "mpt-card-head",
               children: [
-                jsx.jsx("span", { className: "mpt-card-title", children: "本轮周限额窗口统计" }),
-                jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: renderWindowLabel(q.window) }),
+                jsx.jsx("h2", { children: "本轮周期额度与吞吐总览" }),
+                w && jsx.jsx("span", { className: "mpt-muted", children: w.resetAtMs ? `周期重置：${mptFmtDateFull(w.resetAtMs)}` : "滚动 7 天窗口" }),
               ],
             }),
             jsx.jsxs("div", {
-              className: "mpt-kpi-grid",
+              className: "mpt-metrics",
+              style: { padding: "0 16px 16px" },
               children: [
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: "窗口内总请求" }), jsx.jsx("div", { className: "mpt-kpi-val", style: { fontSize: 22 }, children: mptFmtCompact(q.summary.requests) })] }),
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: "窗口内总 Token" }), jsx.jsx("div", { className: "mpt-kpi-val", style: { fontSize: 22 }, children: mptFmtCompact(q.summary.totalTokens) })] }),
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: "折算 API 价值" }), jsx.jsx("div", { className: "mpt-kpi-val", style: { fontSize: 22 }, children: fmtMoney(q.summary.costUsd) })] }),
+                jsx.jsxs("div", { className: "mpt-card mpt-metric", children: [jsx.jsx("span", { className: "mpt-metric-label", children: "本轮估算总值" }), jsx.jsx("div", { className: "mpt-value", children: s ? mptFmtMoney(s.costUsd, currency, fxRate) : "—" }), jsx.jsx("span", { className: "mpt-muted", children: s ? `${mptFmtCompact(s.requests)} 次请求 · ${mptFmtCompact(s.totalTokens)} Token` : "" })] }),
+                jsx.jsxs("div", { className: "mpt-card mpt-metric", children: [jsx.jsx("span", { className: "mpt-metric-label", children: "全站平均速度" }), jsx.jsx("div", { className: "mpt-value", children: s?.avgTps != null ? `${s.avgTps} tok/s` : "—" }), jsx.jsx("span", { className: "mpt-muted", children: s?.peakTps != null ? `稳健峰值 ${s.peakTps} tok/s` : "等待足够流式样本" })] }),
+                jsx.jsxs("div", { className: "mpt-card mpt-metric", children: [jsx.jsx("span", { className: "mpt-metric-label", children: "全局缓存命中率" }), jsx.jsx("div", { className: "mpt-value", style: { color: "var(--mpt-ok)" }, children: s ? `${s.cacheHitRate}%` : "—" }), jsx.jsx("span", { className: "mpt-muted", children: s ? `累计命中 ${mptFmtCompact(s.cacheReadTokens)}` : "" })] }),
               ],
             }),
           ],
@@ -1226,23 +3081,28 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
         jsx.jsxs("div", {
           className: "mpt-card",
           children: [
-            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("span", { className: "mpt-card-title", children: "按模型消耗占比" }) }),
-            q.distribution.map(item => jsx.jsxs("div", {
-              style: { marginBottom: 10 },
-              children: [
-                jsx.jsxs("div", {
-                  style: { display: "flex", justifyContent: "space-between", fontSize: 12.5, marginBottom: 4 },
-                  children: [
-                    jsx.jsx("span", { style: { fontWeight: 500 }, children: `${item.model} (${item.calls} 次)` }),
-                    jsx.jsx("span", { style: { color: "var(--mpt-muted)", fontVariantNumeric: "tabular-nums" }, children: `${mptFmtCompact(item.tokens)} · ${fmtMoney(item.costUsd)} (${item.tokenPct}%)` }),
-                  ],
-                }),
-                jsx.jsx("div", {
-                  style: { height: 7, borderRadius: 999, background: "var(--mpt-slot-empty)", overflow: "hidden" },
-                  children: jsx.jsx("div", { style: { height: "100%", width: `${Math.min(100, item.tokenPct)}%`, background: item.color, borderRadius: 999 } }),
-                }),
-              ],
-            }, item.model)),
+            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "按模型周期明细" }) }),
+            jsx.jsx("div", {
+              className: "mpt-table-wrap",
+              children: jsx.jsxs("table", {
+                className: "mpt-table",
+                children: [
+                  jsx.jsx("thead", { children: jsx.jsxs("tr", { children: [jsx.jsx("th", { children: "模型" }), jsx.jsx("th", { children: "Agent" }), jsx.jsx("th", { className: "num", children: "请求" }), jsx.jsx("th", { className: "num", children: "Token" }), jsx.jsx("th", { className: "num", children: "占比" }), jsx.jsx("th", { className: "num", children: "估算费用" })] }) }),
+                  jsx.jsx("tbody", {
+                    children: (q?.distribution || []).map(d => jsx.jsxs("tr", {
+                      children: [
+                        jsx.jsxs("td", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [jsx.jsx("span", { className: "mpt-dot", style: { background: d.color } }), jsx.jsx("span", { style: { fontWeight: 500 }, children: d.model })] }),
+                        jsx.jsx("td", { className: "mpt-muted", children: d.agent }),
+                        jsx.jsx("td", { className: "num", children: mptFmtCompact(d.calls) }),
+                        jsx.jsx("td", { className: "num", children: mptFmtCompact(d.tokens) }),
+                        jsx.jsx("td", { className: "num", children: `${d.tokenPct}%` }),
+                        jsx.jsx("td", { className: "num", children: d.priced ? mptFmtMoney(d.costUsd, currency, fxRate) : "-" }),
+                      ],
+                    }, d.model)),
+                  }),
+                ],
+              }),
+            }),
           ],
         }),
       ],
@@ -1250,182 +3110,204 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
   };
 
   const renderPricing = () => {
-    const customMap = settings.customPricing || {};
-    const combined = [
-      ...Object.entries(customMap).map(([model, r]) => ({ model, ...r, custom: true })),
-      ...baselinePricing.filter(r => !customMap[r.model]).map(r => ({ ...r, custom: false })),
-    ];
-    return jsx.jsxs("div", {
-      className: "mpt-card",
+    const customEntries = Object.entries(settings?.customPricing || {});
+    const baseline = busState.baselinePricing || [];
+    return jsx.jsxs(React.Fragment, {
       children: [
         jsx.jsxs("div", {
-          className: "mpt-card-head",
+          className: "mpt-card",
           children: [
-            jsx.jsx("span", { className: "mpt-card-title", children: "模型单价表（USD / 1M Tokens）" }),
             jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", gap: 8 },
+              className: "mpt-card-head",
               children: [
-                jsx.jsxs("select", {
-                  className: "mpt-select",
-                  value: currency,
-                  onChange: e => patchSettings({ currency: e.target.value }),
+                jsx.jsx("h2", { children: "货币与汇率" }),
+                saveNotice && jsx.jsx("span", { style: { color: "var(--mpt-ok)", fontSize: 12 }, children: saveNotice }),
+              ],
+            }),
+            jsx.jsxs("div", {
+              style: { padding: "2px 16px 16px", display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" },
+              children: [
+                jsx.jsxs("div", {
+                  className: "mpt-seg",
                   children: [
-                    jsx.jsx("option", { value: "USD", children: "美元 (USD $)" }),
-                    jsx.jsx("option", { value: "CNY", children: "人民币 (CNY ¥)" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": currency === "USD" ? "true" : "false", onClick: () => applySetting({ currency: "USD" }), children: "USD ($)" }),
+                    jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": currency === "CNY" ? "true" : "false", onClick: () => applySetting({ currency: "CNY" }), children: "CNY (¥)" }),
                   ],
                 }),
-                jsx.jsx("input", {
-                  className: "mpt-input",
-                  style: { width: 76 },
-                  type: "number",
-                  step: "0.05",
-                  value: fx,
-                  title: "USD -> CNY 汇率",
-                  onChange: e => { const v = Number(e.target.value); if (v > 0 && v < 100) patchSettings({ fxRateCny: v }); },
+                jsx.jsxs("label", {
+                  className: "mpt-muted",
+                  style: { display: "inline-flex", alignItems: "center", gap: 6 },
+                  children: [
+                    "1 USD =",
+                    jsx.jsx("input", {
+                      className: "mpt-input",
+                      type: "number", step: "0.05", style: { width: 84 },
+                      defaultValue: fxRate,
+                      onBlur: e => { const v = Number(e.target.value); if (Number.isFinite(v) && v > 0) applySetting({ fxRateCny: v }); },
+                    }),
+                    "CNY",
+                  ],
                 }),
               ],
             }),
           ],
         }),
         jsx.jsxs("div", {
-          style: { display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center", marginBottom: 14, padding: 10, borderRadius: 10, background: "var(--mpt-card-alt)" },
+          className: "mpt-card",
           children: [
-            jsx.jsx("input", { className: "mpt-input", style: { width: 170 }, placeholder: "模型名/前缀 (如 glm-5)", value: newModelKey, onChange: e => setNewModelKey(e.target.value) }),
-            jsx.jsx("input", { className: "mpt-input", style: { width: 72 }, placeholder: "输入$", value: newIn, onChange: e => setNewIn(e.target.value) }),
-            jsx.jsx("input", { className: "mpt-input", style: { width: 72 }, placeholder: "输出$", value: newOut, onChange: e => setNewOut(e.target.value) }),
-            jsx.jsx("input", { className: "mpt-input", style: { width: 76 }, placeholder: "缓存读$", value: newCr, onChange: e => setNewCr(e.target.value) }),
-            jsx.jsx("input", { className: "mpt-input", style: { width: 76 }, placeholder: "缓存写$", value: newCw, onChange: e => setNewCw(e.target.value) }),
-            jsx.jsx("button", {
-              type: "button",
-              className: "mpt-btn mpt-btn-primary",
-              onClick: () => {
-                const k = newModelKey.trim().toLowerCase();
-                if (!k) return;
-                patchSettings({ customPricing: { ...customMap, [k]: { input: Number(newIn) || 0, output: Number(newOut) || 0, cacheRead: Number(newCr) || 0, cacheWrite: Number(newCw) || 0 } } });
-                setNewModelKey("");
-              },
-              children: "添加/覆盖单价",
+            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "自定义模型单价（USD / 1M Tokens，优先于内置表）" }) }),
+            jsx.jsxs("div", {
+              style: { padding: "0 16px 14px", display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" },
+              children: [
+                jsx.jsx("input", { className: "mpt-input", placeholder: "模型前缀，如 my-model", value: newPriceModel, onChange: e => setNewPriceModel(e.target.value), style: { minWidth: 180 } }),
+                jsx.jsx("input", { className: "mpt-input", type: "number", step: "0.01", placeholder: "输入 $/1M", value: newPriceIn, onChange: e => setNewPriceIn(e.target.value), style: { width: 108 } }),
+                jsx.jsx("input", { className: "mpt-input", type: "number", step: "0.01", placeholder: "输出 $/1M", value: newPriceOut, onChange: e => setNewPriceOut(e.target.value), style: { width: 108 } }),
+                jsx.jsx("input", { className: "mpt-input", type: "number", step: "0.01", placeholder: "缓存读 $/1M", value: newPriceCache, onChange: e => setNewPriceCache(e.target.value), style: { width: 118 } }),
+                jsx.jsx("button", { type: "button", className: "mpt-btn mpt-btn-primary", onClick: saveCustomPrice, children: "添加覆盖" }),
+              ],
             }),
-            savingMsg && jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-green)" }, children: savingMsg }),
+            customEntries.length > 0 && jsx.jsx("div", {
+              className: "mpt-table-wrap",
+              children: jsx.jsxs("table", {
+                className: "mpt-table",
+                children: [
+                  jsx.jsx("thead", { children: jsx.jsxs("tr", { children: [jsx.jsx("th", { children: "自定义前缀" }), jsx.jsx("th", { className: "num", children: "输入" }), jsx.jsx("th", { className: "num", children: "输出" }), jsx.jsx("th", { className: "num", children: "缓存读取" }), jsx.jsx("th", { className: "num", children: "操作" })] }) }),
+                  jsx.jsx("tbody", {
+                    children: customEntries.map(([k, v]) => jsx.jsxs("tr", {
+                      children: [
+                        jsx.jsx("td", { style: { fontWeight: 500 }, children: k }),
+                        jsx.jsx("td", { className: "num", children: `$${v.input}` }),
+                        jsx.jsx("td", { className: "num", children: `$${v.output}` }),
+                        jsx.jsx("td", { className: "num", children: `$${v.cacheRead}` }),
+                        jsx.jsx("td", { className: "num", children: jsx.jsx("button", { type: "button", className: "mpt-btn", style: { height: 26, fontSize: 11.5 }, onClick: () => removeCustomPrice(k), children: "删除" }) }),
+                      ],
+                    }, k)),
+                  }),
+                ],
+              }),
+            }),
           ],
         }),
-        jsx.jsx("div", {
-          style: { maxHeight: 420, overflowY: "auto" },
-          children: jsx.jsxs("table", {
-            className: "mpt-table",
-            children: [
-              jsx.jsx("thead", {
-                children: jsx.jsxs("tr", {
-                  children: [
-                    jsx.jsx("th", { children: "模型" }),
-                    jsx.jsx("th", { children: "输入 ($/1M)" }),
-                    jsx.jsx("th", { children: "输出 ($/1M)" }),
-                    jsx.jsx("th", { children: "缓存读取 ($/1M)" }),
-                    jsx.jsx("th", { children: "缓存写入 ($/1M)" }),
-                    jsx.jsx("th", { children: "操作" }),
-                  ],
-                }),
+        jsx.jsxs("div", {
+          className: "mpt-card",
+          children: [
+            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "内置参考价目表（USD / 1M Tokens）" }) }),
+            jsx.jsx("div", {
+              className: "mpt-table-wrap",
+              children: jsx.jsxs("table", {
+                className: "mpt-table",
+                children: [
+                  jsx.jsx("thead", { children: jsx.jsxs("tr", { children: [jsx.jsx("th", { children: "模型" }), jsx.jsx("th", { className: "num", children: "输入" }), jsx.jsx("th", { className: "num", children: "输出" }), jsx.jsx("th", { className: "num", children: "缓存读取" }), jsx.jsx("th", { className: "num", children: "缓存写入" })] }) }),
+                  jsx.jsx("tbody", {
+                    children: baseline.map(r => jsx.jsxs("tr", {
+                      children: [
+                        jsx.jsx("td", { style: { fontWeight: 500 }, children: r.model }),
+                        jsx.jsx("td", { className: "num", children: `$${r.input}` }),
+                        jsx.jsx("td", { className: "num", children: `$${r.output}` }),
+                        jsx.jsx("td", { className: "num", children: `$${r.cacheRead}` }),
+                        jsx.jsx("td", { className: "num", children: `$${r.cacheWrite}` }),
+                      ],
+                    }, r.model)),
+                  }),
+                ],
               }),
-              jsx.jsx("tbody", {
-                children: combined.map(r => jsx.jsxs("tr", {
-                  children: [
-                    jsx.jsxs("td", { style: { fontWeight: 500 }, children: [r.model, r.custom && jsx.jsx("span", { style: { marginLeft: 6, fontSize: 10.5, padding: "1px 6px", borderRadius: 999, background: "var(--mpt-accent-soft)", color: "var(--mpt-accent)" }, children: "自定义" })] }),
-                    jsx.jsx("td", { children: `$${r.input}` }),
-                    jsx.jsx("td", { children: `$${r.output}` }),
-                    jsx.jsx("td", { children: `$${r.cacheRead ?? 0}` }),
-                    jsx.jsx("td", { children: `$${r.cacheWrite ?? r.input}` }),
-                    jsx.jsx("td", {
-                      children: r.custom ? jsx.jsx("button", {
-                        type: "button",
-                        className: "mpt-btn",
-                        style: { height: 24, fontSize: 11 },
-                        onClick: () => {
-                          const next = { ...customMap };
-                          delete next[r.model];
-                          patchSettings({ customPricing: next });
-                        },
-                        children: "恢复默认",
-                      }) : jsx.jsx("span", { style: { color: "var(--mpt-muted)", fontSize: 11 }, children: "内置" }),
-                    }),
-                  ],
-                }, r.model)),
-              }),
-            ],
-          }),
+            }),
+          ],
         }),
       ],
     });
   };
 
   const renderSettings = () => {
-    const wb = settings.workingBeam;
-    const ct = settings.composerTps;
-    const cr = settings.composerContextRing;
-    const so = settings.sources;
-    const pal = MIRASIM_POWERTOOLS_PALETTES[wb.palette] || MIRASIM_POWERTOOLS_PALETTES.gemini;
-    const durSec = (2.6 * 100 / Math.max(40, Math.min(200, wb.speed || 100))).toFixed(2) + "s";
+    const wb = settings?.workingBeam || { enabled: true, palette: "gemini", speed: 100 };
+    const ct = settings?.composerTps || { enabled: true, tone: "semantic" };
+    const cr = settings?.composerContextRing || { enabled: true };
+    const so = settings?.sources || { mirasimTraffic: true, antigravityCli: true, antigravityDesktop: true };
     return jsx.jsxs(React.Fragment, {
       children: [
         jsx.jsxs("div", {
           className: "mpt-card",
           children: [
-            jsx.jsxs("div", { className: "mpt-card-head", children: [jsx.jsx("span", { className: "mpt-card-title", children: "文本框「正在运行」流光动效" }), savingMsg && jsx.jsx("span", { style: { fontSize: 12, color: "var(--mpt-green)" }, children: savingMsg })] }),
             jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 0" },
+              className: "mpt-card-head",
               children: [
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontSize: 13, fontWeight: 500 }, children: "开启运行时边框流光动效" }), jsx.jsx("div", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: "智能体正在生成或执行工具时，在输入框外圈展示流光动画" })] }),
-                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": wb.enabled ? "true" : "false", onClick: () => patchSettings({ workingBeam: { enabled: !wb.enabled } }) }),
+                jsx.jsx("h2", { children: "输入框动效与实时指示器" }),
+                saveNotice && jsx.jsx("span", { style: { color: "var(--mpt-ok)", fontSize: 12 }, children: saveNotice }),
+              ],
+            }),
+            /* Live WebGL Beam Preview */
+            jsx.jsx("div", {
+              style: { padding: "4px 16px 14px" },
+              children: jsx.jsxs("div", {
+                ref: previewBoxRef,
+                className: "mpt-beam-preview-shell",
+                children: [
+                  jsx.jsx(MirasimPowertoolsBeamV1, {
+                    composerRef: previewBoxRef,
+                    active: !!wb.enabled,
+                    paletteKey: wb.palette,
+                    speed: wb.speed,
+                    portal: false,
+                  }),
+                  jsx.jsxs("div", {
+                    children: [
+                      jsx.jsx("div", { style: { fontSize: 13, fontWeight: 500 }, children: "实时光束预览（WebGL SDF 完整贴合边框）" }),
+                      jsx.jsx("div", { className: "mpt-muted", children: wb.enabled ? `当前配色：${(MIRASIM_POWERTOOLS_PALETTES[wb.palette] || MIRASIM_POWERTOOLS_PALETTES.gemini).label} · 速度 ${wb.speed}%` : "已关闭输入框流光边框" }),
+                    ],
+                  }),
+                  jsx.jsxs("span", {
+                    style: { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--mpt-ok)", fontSize: 12.5, fontWeight: 500, fontVariantNumeric: "tabular-nums" },
+                    children: [jsx.jsx("span", { className: "mpt-live-dot" }), jsx.jsx(MptIconGauge, { size: 14 }), "225.2 tok/s"],
+                  }),
+                ],
+              }),
+            }),
+            jsx.jsxs("div", {
+              className: "mpt-setting-row",
+              children: [
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "输入框运行流光边框（Working Beam）" }), jsx.jsx("div", { className: "mpt-muted", children: "对话运行期间沿输入框圆角边框流畅环绕发光，完美贴合边界" })] }),
+                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(!!wb.enabled), onClick: () => applySetting({ workingBeam: { enabled: !wb.enabled } }) }),
               ],
             }),
             jsx.jsxs("div", {
-              style: { display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 },
-              children: Object.entries(MIRASIM_POWERTOOLS_PALETTES).map(([key, info]) => jsx.jsxs("button", {
-                type: "button",
-                className: "mpt-agent-pill",
-                "data-active": wb.palette === key ? "true" : "false",
-                style: { display: "inline-flex", alignItems: "center", gap: 6 },
-                onClick: () => patchSettings({ workingBeam: { palette: key } }),
-                children: [
-                  jsx.jsx("span", { style: { width: 12, height: 12, borderRadius: 999, background: `linear-gradient(135deg, ${info.stops[0]}, ${info.stops[2]})` } }),
-                  info.label,
-                ],
-              }, key)),
+              className: "mpt-setting-row",
+              children: [
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "光束配色" }), jsx.jsx("div", { className: "mpt-muted", children: "切换流光渐变方案，或跟随当前 Mirasim 主题强调色" })] }),
+                jsx.jsx("div", {
+                  className: "mpt-seg",
+                  children: Object.entries(MIRASIM_POWERTOOLS_PALETTES).map(([k, info]) => jsx.jsx("button", {
+                    type: "button",
+                    className: "mpt-seg-btn",
+                    "aria-pressed": wb.palette === k ? "true" : "false",
+                    onClick: () => applySetting({ workingBeam: { palette: k } }),
+                    children: info.label,
+                  }, k)),
+                }),
+              ],
             }),
             jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", gap: 12, marginTop: 12 },
+              className: "mpt-setting-row",
               children: [
-                jsx.jsx("span", { style: { fontSize: 12.5, color: "var(--mpt-muted)", width: 72 }, children: `流光速度 ${wb.speed}%` }),
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: `流光速度（${wb.speed}%）` }), jsx.jsx("div", { className: "mpt-muted", children: "40%（柔和）到 200%（明快）" })] }),
                 jsx.jsx("input", {
                   type: "range", min: 40, max: 200, step: 10, value: wb.speed,
-                  style: { flex: 1, maxWidth: 260 },
-                  onChange: e => patchSettings({ workingBeam: { speed: Number(e.target.value) } }),
+                  onChange: e => applySetting({ workingBeam: { speed: Number(e.target.value) } }),
+                  style: { width: 170, accentColor: "var(--mpt-accent)" },
                 }),
               ],
             }),
             jsx.jsxs("div", {
-              style: { position: "relative", marginTop: 14, padding: "14px 16px", borderRadius: 14, border: "1px solid var(--mpt-border-strong)", background: "var(--mpt-bg)", fontSize: 12.5, color: "var(--mpt-muted)" },
+              className: "mpt-setting-row",
               children: [
-                wb.enabled && jsx.jsxs("svg", {
-                  className: "mpt-beam-svg",
-                  viewBox: "0 0 400 48",
-                  preserveAspectRatio: "none",
-                  fill: "none",
-                  style: { "--mpt-beam-dur": durSec },
-                  children: [
-                    jsx.jsx("defs", {
-                      children: jsx.jsxs("linearGradient", {
-                        id: "mpt-preview-grad", x1: "0%", y1: "0%", x2: "100%", y2: "100%",
-                        children: [
-                          jsx.jsx("stop", { offset: "0%", stopColor: pal.stops[0] }),
-                          jsx.jsx("stop", { offset: "50%", stopColor: pal.stops[1] }),
-                          jsx.jsx("stop", { offset: "100%", stopColor: pal.stops[2] }),
-                        ],
-                      }),
-                    }),
-                    jsx.jsx("rect", { className: "mpt-beam-stroke", x: 1, y: 1, width: 398, height: 46, rx: 14, ry: 14, pathLength: 100, stroke: "url(#mpt-preview-grad)", strokeWidth: 2.2, strokeLinecap: "round", strokeDasharray: "28 72" }),
-                  ],
-                }),
-                wb.enabled ? "实时预览：智能体运行时的输入框边框流光效果" : "当前已关闭流光边框",
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "实时速度与会话统计浮窗（tok/s）" }), jsx.jsx("div", { className: "mpt-muted", children: "在输入框工具栏显示实时 tok/s，点击展开会话统计与吞吐趋势图" })] }),
+                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(!!ct.enabled), onClick: () => applySetting({ composerTps: { enabled: !ct.enabled } }) }),
+              ],
+            }),
+            jsx.jsxs("div", {
+              className: "mpt-setting-row",
+              children: [
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "上下文占用圆环" }), jsx.jsx("div", { className: "mpt-muted", children: "在输入框左下工具栏显示实时上下文百分比圆环" })] }),
+                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(!!cr.enabled), onClick: () => applySetting({ composerContextRing: { enabled: !cr.enabled } }) }),
               ],
             }),
           ],
@@ -1433,272 +3315,325 @@ function MirasimPowertoolsDashboardModalV1({ client }) {
         jsx.jsxs("div", {
           className: "mpt-card",
           children: [
-            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("span", { className: "mpt-card-title", children: "输入框遥测与数据源" }) }),
+            jsx.jsx("div", { className: "mpt-card-head", children: jsx.jsx("h2", { children: "数据源（零外部插件，全部内置读取）" }) }),
             [
-              { title: "输入框常驻实时 TPS 速度胶囊", desc: "在输入栏直接显示 tok/s 速度，悬停查看峰值速度 / TTFT / 缓存命中率", on: ct.enabled, toggle: () => patchSettings({ composerTps: { enabled: !ct.enabled } }) },
-              { title: "输入框圆形上下文进度环", desc: "在速度胶囊左侧展示紧凑圆形上下文占用环（类似 agy-powertools）", on: cr.enabled, toggle: () => patchSettings({ composerContextRing: { enabled: !cr.enabled } }) },
-              { title: "汇总 Mirasim 流量账本（Claude / Codex / BYOK）", desc: "读取本地 Mirasim 流量统计记录", on: so.mirasimTraffic, toggle: () => patchSettings({ sources: { mirasimTraffic: !so.mirasimTraffic } }) },
-              { title: "汇总 Antigravity CLI 本地会话库", desc: "只读 ~/.gemini/antigravity-cli/conversations/*.db", on: so.antigravityCli, toggle: () => patchSettings({ sources: { antigravityCli: !so.antigravityCli } }) },
-              { title: "汇总 Antigravity 桌面端本地会话库", desc: "只读 ~/.gemini/antigravity/conversations/*.db", on: so.antigravityDesktop, toggle: () => patchSettings({ sources: { antigravityDesktop: !so.antigravityDesktop } }) },
-            ].map((item, idx) => jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", justifyContent: "space-between", padding: "9px 0", borderTop: idx > 0 ? "1px solid var(--mpt-border)" : "none" },
+              ["mirasimTraffic", "Mirasim 内置流量账本（Claude / Codex / BYOK）", "直接读取 Mirasim 后端内置流量库，覆盖非 Antigravity 会话"],
+              ["antigravityCli", "Antigravity CLI 本地会话库（~/.gemini/antigravity-cli）", "精准解析 TTFT、流式 TPS、思考 Token、项目归属与缓存命中"],
+              ["antigravityDesktop", "Antigravity Desktop 本地会话库（~/.gemini/antigravity）", "同步纳入桌面版 Antigravity 历史用量与项目统计"],
+            ].map(([k, title, sub]) => jsx.jsxs("div", {
+              className: "mpt-setting-row",
               children: [
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontSize: 13, fontWeight: 500 }, children: item.title }), jsx.jsx("div", { style: { fontSize: 12, color: "var(--mpt-muted)" }, children: item.desc })] }),
-                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": item.on ? "true" : "false", onClick: item.toggle }),
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: title }), jsx.jsx("div", { className: "mpt-muted", children: sub })] }),
+                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(!!so[k]), onClick: () => applySetting({ sources: { [k]: !so[k] } }) }),
               ],
-            }, item.title)),
-            jsx.jsx("div", { style: { marginTop: 10, fontSize: 11.5, color: "var(--mpt-muted)" }, children: "快捷键：按 Alt + Shift + P 随时打开或关闭 Powertools 看板；设置保存在 ~/.mirasim-extras/powertools-settings.json，不改写原生 setting.json。" }),
+            }, k)),
           ],
         }),
       ],
     });
   };
 
+  const tabs = [
+    ["overview", "概览"],
+    ["requests", "请求事件"],
+    ["errors", "错误事件"],
+    ["quota", "额度"],
+    ["pricing", "价格"],
+    ["settings", "设置"],
+  ];
+
   const modal = jsx.jsx("div", {
     className: "mpt-backdrop",
     "data-testid": "mirasim-powertools-modal",
-    onMouseDown: e => { if (e.target === e.currentTarget) MirasimPowertoolsBusV1.closeModal(); },
+    onClick: e => { if (e.target === e.currentTarget) MirasimPowertoolsBusV1.closeModal(); },
     children: jsx.jsxs("div", {
       className: "mpt-modal",
-      onMouseDown: e => e.stopPropagation(),
+      "data-tab": tab,
       children: [
-        jsx.jsxs("div", {
-          className: "mpt-header",
-          children: [
-            jsx.jsxs("div", {
-              className: "mpt-brand",
-              children: [
-                jsx.jsx("span", {
-                  className: "mpt-brand-icon",
-                  children: jsx.jsxs("svg", {
-                    width: 16, height: 16, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round",
-                    children: [
-                      jsx.jsx("line", { x1: 4, y1: 7, x2: 20, y2: 7 }),
-                      jsx.jsx("circle", { cx: 9, cy: 7, r: 2 }),
-                      jsx.jsx("line", { x1: 4, y1: 17, x2: 20, y2: 17 }),
-                      jsx.jsx("circle", { cx: 15, cy: 17, r: 2 }),
-                    ],
+        jsx.jsx("div", {
+          className: "mpt-header-wrap",
+          "data-scrolled": scrolled ? "true" : "false",
+          children: jsx.jsxs("div", {
+            className: "mpt-header",
+            children: [
+              jsx.jsxs("div", {
+                className: "mpt-brand",
+                children: [
+                  jsx.jsx("span", { className: "mpt-brand-icon", children: jsx.jsx(MptIconSliders, { size: 17 }) }),
+                  jsx.jsx("span", { children: "Powertools" }),
+                ],
+              }),
+              jsx.jsxs("div", {
+                className: "mpt-header-right",
+                children: [
+                  jsx.jsx("div", {
+                    className: "mpt-tabs",
+                    role: "tablist",
+                    children: tabs.map(([id, label]) => jsx.jsx("button", {
+                      type: "button",
+                      className: "mpt-tab",
+                      "aria-current": tab === id ? "page" : undefined,
+                      onClick: () => MirasimPowertoolsBusV1.setTab(id),
+                      children: label,
+                    }, id)),
                   }),
-                }),
-                jsx.jsx("span", { children: "Powertools" }),
-              ],
-            }),
-            jsx.jsxs("div", {
-              style: { display: "flex", alignItems: "center", gap: 8 },
-              children: [
-                jsx.jsx("div", {
-                  className: "mpt-tabs",
-                  children: tabs.map(t => jsx.jsx("button", {
+                  jsx.jsx("button", {
                     type: "button",
-                    className: "mpt-tab",
-                    "data-active": tab === t.id ? "true" : "false",
-                    onClick: () => MirasimPowertoolsBusV1.setTab(t.id),
-                    children: t.label,
-                  }, t.id)),
-                }),
-                jsx.jsx("button", {
-                  type: "button",
-                  className: "mpt-icon-btn",
-                  title: "刷新数据",
-                  onClick: () => loadData(),
-                  children: jsx.jsxs("svg", {
-                    className: loading ? "mpt-spin" : "",
-                    width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.2, strokeLinecap: "round", strokeLinejoin: "round",
-                    children: [
-                      jsx.jsx("path", { d: "M21 12a9 9 0 1 1-2.64-6.36" }),
-                      jsx.jsx("polyline", { points: "21 3 21 9 15 9" }),
-                    ],
+                    className: "mpt-icon-circle",
+                    title: "刷新数据",
+                    onClick: () => loadData(tab),
+                    children: jsx.jsx(MptIconRefresh, { size: 14 }),
                   }),
-                }),
-                jsx.jsx("button", {
-                  type: "button",
-                  className: "mpt-icon-btn",
-                  title: "关闭 (Esc)",
-                  onClick: () => MirasimPowertoolsBusV1.closeModal(),
-                  children: "✕",
-                }),
-              ],
-            }),
-          ],
+                  jsx.jsx("button", {
+                    type: "button",
+                    className: "mpt-icon-circle",
+                    title: "关闭 (Esc)",
+                    onClick: () => MirasimPowertoolsBusV1.closeModal(),
+                    style: { fontSize: 16, lineHeight: 1 },
+                    children: "×",
+                  }),
+                ],
+              }),
+            ],
+          }),
         }),
         jsx.jsx("div", {
           className: "mpt-body",
-          children: tab === "overview" ? renderOverview()
-            : (tab === "requests" || tab === "errors") ? renderEvents()
-            : tab === "quota" ? renderQuota()
-            : tab === "pricing" ? renderPricing()
-            : renderSettings(),
+          onScroll: e => { const s = (e.currentTarget?.scrollTop || 0) > 4; if (s !== scrolled) setScrolled(s); },
+          children: jsx.jsxs("div", {
+            className: "mpt-container",
+            children: [
+              error && jsx.jsx("div", {
+                className: "mpt-card",
+                style: { padding: "10px 14px", borderColor: "var(--mpt-err)", color: "var(--mpt-err)", fontSize: 12.5 },
+                children: `加载失败：${error}`,
+              }),
+              tab === "overview" && renderOverview(),
+              tab === "requests" && renderEvents(false),
+              tab === "errors" && renderEvents(true),
+              tab === "quota" && renderQuota(),
+              tab === "pricing" && renderPricing(),
+              tab === "settings" && renderSettings(),
+            ],
+          }),
         }),
       ],
     }),
   });
 
-  return __PORTAL__ && typeof document !== "undefined" ? __PORTAL__.createPortal(modal, document.body) : modal;
+  return __PORTAL__ ? __PORTAL__.createPortal(modal, document.body) : modal;
 }
 
-let MirasimPowertoolsModalOwnerId = 0;
-
+/* Composer Inline Widget + Clickable Session Stats Popover (Screenshots 1 & 2) */
 function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gauge }) {
   const React = __REACT__;
   const jsx = __JSX__;
-  let client = null;
-  try {
-    const host = __CONTEXT__();
-    client = host?.session?.client ?? null;
-  } catch {}
-  const [busTick, setBusTick] = React.useState(0);
+  let host = null;
+  try { host = __CONTEXT__(); } catch {}
+  const client = host?.session?.client ?? null;
+  const ownerId = React.useId();
+  const tpsBtnRef = React.useRef(null);
+  const popRef = React.useRef(null);
+
+  const [busState, setBusState] = React.useState(() => ({ ...MirasimPowertoolsBusV1.state }));
   const [live, setLive] = React.useState(null);
-  const [hoverPos, setHoverPos] = React.useState(null);
-  const pillRef = React.useRef(null);
-  const prevBusyRef = React.useRef(!!busy);
-  const ownerIdRef = React.useRef(0);
-  if (!ownerIdRef.current) ownerIdRef.current = ++MirasimPowertoolsModalOwnerId;
+  const [popOpen, setPopOpen] = React.useState(false);
+  const [popPos, setPopPos] = React.useState(null);
+  const [moreOpen, setMoreOpen] = React.useState(false);
 
   React.useEffect(() => {
     mirasimPowertoolsEnsureStyle();
-    MirasimPowertoolsBusV1.ensureSettings(client);
-    const unreg = MirasimPowertoolsBusV1.registerOwner(ownerIdRef.current);
-    const unsub = MirasimPowertoolsBusV1.subscribe(() => setBusTick(x => x + 1));
+    const unsub = MirasimPowertoolsBusV1.subscribe(s => setBusState({ ...s }));
+    const unreg = MirasimPowertoolsBusV1.registerOwner(ownerId);
+    if (client) MirasimPowertoolsBusV1.ensureSettings(client);
     return () => { unsub(); unreg(); };
-  }, [client]);
+  }, [client, ownerId]);
 
-  const fetchLive = React.useCallback(() => {
-    if (!client || !sessionKey) return;
-    MirasimPowertoolsBusV1.rpc(client, "sessionLive", { sessionKey, agent, busy: !!busy }, 10000)
-      .then(data => { if (data) setLive(data); })
-      .catch(() => {});
+  React.useEffect(() => {
+    if (!client || !sessionKey) { setLive(null); return; }
+    let cancelled = false;
+    const poll = () => {
+      MirasimPowertoolsBusV1.rpc(client, "sessionLive", { sessionKey, agent: agent || "" }, 10000)
+        .then(data => { if (!cancelled) setLive(data); })
+        .catch(() => {});
+    };
+    poll();
+    const iv = setInterval(poll, busy ? 2500 : 12000);
+    return () => { cancelled = true; clearInterval(iv); };
   }, [client, sessionKey, agent, busy]);
 
+  // Reposition & click-outside / Esc close for interactive Session Stats Popover
   React.useEffect(() => {
-    setLive(null);
-    if (!sessionKey) return;
-    fetchLive();
-  }, [sessionKey, agent, client]);
+    if (!popOpen) return;
+    const updatePos = () => {
+      try {
+        const el = tpsBtnRef.current;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        const w = 286;
+        const left = Math.max(12, Math.min((window.innerWidth || 1280) - w - 12, r.left - 24));
+        const bottom = Math.max(12, (window.innerHeight || 720) - r.top + 10);
+        setPopPos({ left, bottom });
+      } catch {}
+    };
+    updatePos();
+    const onDown = e => {
+      if (popRef.current?.contains?.(e.target) || tpsBtnRef.current?.contains?.(e.target)) return;
+      setPopOpen(false);
+    };
+    const onKey = e => { if (e.key === "Escape") setPopOpen(false); };
+    window.addEventListener("mousedown", onDown, true);
+    window.addEventListener("resize", updatePos);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("mousedown", onDown, true);
+      window.removeEventListener("resize", updatePos);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [popOpen]);
 
-  React.useEffect(() => {
-    const wasBusy = prevBusyRef.current;
-    prevBusyRef.current = !!busy;
-    if (busy) {
-      fetchLive();
-      const timer = setInterval(fetchLive, 2000);
-      return () => clearInterval(timer);
-    }
-    if (wasBusy && !busy) {
-      const t1 = setTimeout(fetchLive, 350);
-      const t2 = setTimeout(fetchLive, 1500);
-      return () => { clearTimeout(t1); clearTimeout(t2); };
-    }
-  }, [busy, fetchLive]);
+  const settings = busState.settings;
+  const pct = gauge?.pct != null ? Math.max(0, Math.min(100, Number(gauge.pct)))
+    : live?.context?.percent != null ? Math.max(0, Math.min(100, Number(live.context.percent)))
+    : null;
+  const ringR = 5.2, ringC = 2 * Math.PI * ringR;
+  const ringColor = pct != null ? (pct >= 85 ? "var(--th-err, #b93636)" : pct >= 65 ? "var(--th-warn, #a88300)" : "var(--th-fg-3, #64748b)") : "currentColor";
+  const tpsVal = live?.tps ?? live?.avgTps ?? null;
+  const tpsText = tpsVal != null ? `${Number(tpsVal).toFixed(1)} tok/s` : (busy ? "生成中…" : "— tok/s");
+  const tpsColor = mptSpeedColor(tpsVal, settings?.composerTps?.tone);
+  const currency = settings?.currency || "USD";
+  const fxRate = settings?.fxRateCny || 7.25;
 
-  const settings = MirasimPowertoolsBusV1.state.settings;
-  const pct = gauge && typeof gauge.percent === "number" && Number.isFinite(gauge.percent)
-    ? gauge.percent
-    : (live?.context?.percent ?? null);
-  const tps = live?.tps ?? live?.avgTps ?? null;
-  const speedColor = mptSpeedColor(tps, settings.composerTps.tone);
-  const ringR = 5.5, ringC = 2 * Math.PI * ringR;
-  const ringFill = pct != null ? Math.min(100, Math.max(0, pct)) / 100 * ringC : 0;
-  const ringColor = pct == null ? "var(--composer-ink-quiet, #94a3b8)" : pct >= 85 ? "#ef4444" : pct >= 65 ? "#f59e0b" : "#3b82f6";
-
-  const showPopover = () => {
-    const r = pillRef.current?.getBoundingClientRect();
-    if (!r) return;
-    setHoverPos({ left: Math.max(12, Math.min(window.innerWidth - 280, r.left)), bottom: window.innerHeight - r.top + 8 });
-  };
-
-  const isPrimaryOwner = MirasimPowertoolsBusV1.isOwner(ownerIdRef.current);
-
-  const popover = hoverPos && __PORTAL__ && typeof document !== "undefined"
+  const popoverNode = popOpen && popPos && __PORTAL__
     ? __PORTAL__.createPortal(jsx.jsxs("div", {
+      ref: popRef,
       className: "mpt-popover",
-      style: { left: hoverPos.left, bottom: hoverPos.bottom },
+      "data-testid": "mirasim-powertools-session-popover",
+      style: { left: popPos.left, bottom: popPos.bottom },
       children: [
         jsx.jsxs("div", {
-          style: { display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6, paddingBottom: 6, borderBottom: "1px solid var(--edge-subtle, rgba(128,128,128,0.16))" },
+          className: "mpt-pop-head",
           children: [
-            jsx.jsx("strong", { style: { fontSize: 12.5 }, children: "会话实时遥测" }),
-            jsx.jsx("span", { style: { fontSize: 11, color: busy ? "#16a34a" : "var(--fg-4, #64748b)" }, children: busy ? "● 运行中" : (live?.model || agent || "就绪") }),
+            jsx.jsx("span", { className: "mpt-pop-title", children: "会话统计" }),
+            jsx.jsxs("button", {
+              type: "button",
+              className: "mpt-pop-dash-btn",
+              onClick: () => { setPopOpen(false); MirasimPowertoolsBusV1.openModal("overview"); },
+              children: ["Powertools", jsx.jsx(MptIconDrill, { size: 11 })],
+            }),
           ],
         }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "最新速度" }), jsx.jsx("span", { className: "mpt-pop-v", style: { color: speedColor }, children: live?.tps != null ? `${live.tps} tok/s` : "—" })] }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "会话均速" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.avgTps != null ? `${live.avgTps} tok/s` : "—" })] }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "峰值速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.peakTps != null ? `${live.peakTps} tok/s` : "—" })] }),
-        live?.avgTtftMs != null && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "平均首字延迟" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtDur(live.avgTtftMs) })] }),
-        live?.cacheHitRate != null && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "缓存命中率" }), jsx.jsx("span", { className: "mpt-pop-v", style: { color: "#16a34a" }, children: `${live.cacheHitRate}%` })] }),
-        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "请求 / 输出" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? `${live.requestCount} 次 · ${mptFmtCompact(live.totalOutputTokens)}` : "—" })] }),
-        live && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "本会话估算费用" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtMoney(live.totalCostUsd, settings.currency, settings.fxRateCny) })] }),
-        jsx.jsx("div", { style: { marginTop: 6, paddingTop: 6, borderTop: "1px solid var(--edge-subtle, rgba(128,128,128,0.16))", fontSize: 11, color: "var(--fg-4, #64748b)" }, children: "点击打开 Powertools 用量看板 · Alt+Shift+P" }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "轮次 / 步数" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.turns != null || live?.stepCount != null ? `${live.turns ?? 1} / ${live.stepCount ?? live.requestCount ?? 0}` : `${live?.requestCount ?? 0} 次请求` })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "累计 Token" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalTokens, true) : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "API 参考费用" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtMoney(live.totalCostUsd, currency, fxRate) : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "平均速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.avgTps != null ? `${Number(live.avgTps).toFixed(1)} tok/s` : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "峰值速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.peakTps != null ? `${Number(live.peakTps).toFixed(1)} tok/s` : "—" })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "最近速度" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.tps != null ? `${Number(live.tps).toFixed(1)} tok/s` : "—" })] }),
+
+        jsx.jsx(MirasimPowertoolsSessionSparkV1, {
+          series: live?.recentSpeedSeries,
+          latestOut: live?.latestOutputTokens,
+          latestTtftMs: live?.latestTtftMs,
+          latestMode: live?.latestTpsMode,
+        }),
+
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "缓存命中" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.cacheHitRate != null ? `${Number(live.cacheHitRate).toFixed(1)}%` : "—" })] }),
+
+        jsx.jsxs("button", {
+          type: "button",
+          className: "mpt-pop-more-btn",
+          "aria-expanded": moreOpen ? "true" : "false",
+          onClick: () => setMoreOpen(v => !v),
+          children: [
+            jsx.jsx("span", { children: "更多统计" }),
+            jsx.jsx("span", { style: { fontSize: 10, opacity: 0.75 }, children: moreOpen ? "∨" : ">" }),
+          ],
+        }),
+
+        moreOpen && jsx.jsxs("div", {
+          children: [
+            jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "输入" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalInputTokens, true) : "—" })] }),
+            jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "缓存读取" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalCacheReadTokens, true) : "—" })] }),
+            jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "输出" }), jsx.jsx("span", { className: "mpt-pop-v", children: live ? mptFmtCompact(live.totalOutputTokens, true) : "—" })] }),
+            live?.thinkingTokens > 0 && jsx.jsxs("div", {
+              className: "mpt-pop-row indent",
+              children: [
+                jsx.jsx("span", { className: "mpt-pop-k", children: "思考 Token" }),
+                jsx.jsx("span", { className: "mpt-pop-v", children: `${mptFmtCompact(live.thinkingTokens, true)}${live.thinkingPct != null ? ` (${live.thinkingPct}%)` : ""}` }),
+              ],
+            }),
+            jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "请求次数" }), jsx.jsx("span", { className: "mpt-pop-v", children: live?.requestCount ?? 0 })] }),
+            jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "错误次数" }), jsx.jsx("span", { className: "mpt-pop-v", style: (live?.errorCount || 0) > 0 ? { color: "var(--mpt-err)" } : undefined, children: live?.errorCount ?? 0 })] }),
+            live?.toolCalls != null && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "工具调用" }), jsx.jsx("span", { className: "mpt-pop-v", children: live.toolCalls })] }),
+          ],
+        }),
+
+        jsx.jsx("div", { className: "mpt-pop-divider" }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "模型用时" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtDurZh(live?.modelTimeMs) })] }),
+        live?.toolTimeMs != null && jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "工具用时" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtDurZh(live.toolTimeMs) })] }),
+        jsx.jsxs("div", { className: "mpt-pop-row", children: [jsx.jsx("span", { className: "mpt-pop-k", children: "首 Token 延迟" }), jsx.jsx("span", { className: "mpt-pop-v", children: mptFmtDurZh(live?.avgTtftMs) })] }),
       ],
     }), document.body)
     : null;
 
   return jsx.jsxs("div", {
     className: "mpt-composer-group",
-    "data-mirasim-powertools": "v1",
+    "data-mirasim-powertools": "v3",
     children: [
       jsx.jsx(MirasimPowertoolsBeamV1, {
         composerRef,
-        active: !!busy && !!settings.workingBeam.enabled,
-        paletteKey: settings.workingBeam.palette,
-        speed: settings.workingBeam.speed,
+        active: !!busy && !!settings?.workingBeam?.enabled,
+        paletteKey: settings?.workingBeam?.palette || "gemini",
+        speed: settings?.workingBeam?.speed || 100,
       }),
-      settings.composerContextRing.enabled && pct != null && jsx.jsxs("button", {
+      settings?.composerContextRing?.enabled && pct != null && jsx.jsxs("button", {
         type: "button",
         className: "mpt-pill",
         "data-testid": "mirasim-powertools-ctx",
         onClick: () => MirasimPowertoolsBusV1.openModal("overview"),
-        title: live?.context ? `上下文 ${Math.round(pct)}% (${mptFmtCompact(live.context.usedTokens)} / ${mptFmtCompact(live.context.maxTokens)}) · 点击打开 Powertools` : `上下文 ${Math.round(pct)}% · 点击打开 Powertools`,
+        title: live?.context ? `上下文 ${Math.round(pct)}% (${mptFmtCompact(live.context.usedTokens, true)} / ${mptFmtCompact(live.context.maxTokens, true)}) · 点击打开 Powertools` : `上下文 ${Math.round(pct)}% · 点击打开 Powertools`,
         children: [
           jsx.jsxs("svg", {
             width: 14, height: 14, viewBox: "0 0 14 14",
             children: [
-              jsx.jsx("circle", { cx: 7, cy: 7, r: ringR, fill: "none", stroke: "currentColor", strokeOpacity: 0.22, strokeWidth: 2 }),
-              jsx.jsx("circle", { cx: 7, cy: 7, r: ringR, fill: "none", stroke: ringColor, strokeWidth: 2, strokeLinecap: "round", strokeDasharray: `${ringFill} ${ringC}`, transform: "rotate(-90 7 7)" }),
+              jsx.jsx("circle", { cx: 7, cy: 7, r: ringR, fill: "none", stroke: "currentColor", strokeOpacity: 0.22, strokeWidth: 1.8 }),
+              jsx.jsx("circle", {
+                cx: 7, cy: 7, r: ringR, fill: "none",
+                stroke: ringColor, strokeWidth: 1.8, strokeLinecap: "round",
+                strokeDasharray: `${(ringC * pct / 100).toFixed(2)} ${ringC.toFixed(2)}`,
+                transform: "rotate(-90 7 7)",
+              }),
             ],
           }),
           jsx.jsx("span", { children: `${Math.round(pct)}%` }),
         ],
       }),
-      settings.composerTps.enabled && jsx.jsxs("button", {
-        ref: pillRef,
+      settings?.composerTps?.enabled && jsx.jsxs("button", {
+        ref: tpsBtnRef,
         type: "button",
         className: "mpt-pill",
         "data-testid": "mirasim-powertools-tps",
-        style: { color: tps != null ? speedColor : undefined },
-        onMouseEnter: showPopover,
-        onMouseLeave: () => setHoverPos(null),
-        onClick: () => { setHoverPos(null); MirasimPowertoolsBusV1.openModal("overview"); },
+        "aria-expanded": popOpen ? "true" : "false",
+        style: { color: tpsColor },
+        onClick: () => setPopOpen(v => !v),
+        title: "点击展开会话统计与吞吐趋势",
         children: [
           busy && jsx.jsx("span", { className: "mpt-live-dot" }),
-          jsx.jsxs("svg", {
-            width: 14, height: 14, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2.1, strokeLinecap: "round", strokeLinejoin: "round",
-            children: [
-              jsx.jsx("circle", { cx: 12, cy: 12, r: 9 }),
-              jsx.jsx("path", { d: "M12 12l4-3" }),
-              jsx.jsx("path", { d: "M8 16h8" }),
-            ],
-          }),
-          jsx.jsx("span", { children: tps != null ? `${tps.toFixed(1)} tok/s` : (busy ? "运行中" : "用量") }),
+          jsx.jsx(MptIconGauge, { size: 14 }),
+          jsx.jsx("span", { children: tpsText }),
         ],
       }),
-      !settings.composerTps.enabled && !settings.composerContextRing.enabled && jsx.jsx("button", {
+      jsx.jsx("button", {
         type: "button",
         className: "mpt-pill",
         "data-testid": "mirasim-powertools-open",
-        title: "打开 Powertools (Alt+Shift+P)",
-        onClick: () => MirasimPowertoolsBusV1.openModal("overview"),
-        children: jsx.jsxs("svg", {
-          width: 13, height: 13, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round",
-          children: [
-            jsx.jsx("line", { x1: 4, y1: 7, x2: 20, y2: 7 }),
-            jsx.jsx("circle", { cx: 9, cy: 7, r: 2 }),
-            jsx.jsx("line", { x1: 4, y1: 17, x2: 20, y2: 17 }),
-            jsx.jsx("circle", { cx: 15, cy: 17, r: 2 }),
-          ],
-        }),
+        style: { padding: "0 6px" },
+        onClick: () => { setPopOpen(false); MirasimPowertoolsBusV1.openModal("overview"); },
+        title: "打开 Powertools 用量面板 (Alt+Shift+P)",
+        children: jsx.jsx(MptIconSliders, { size: 14 }),
       }),
-      popover,
-      isPrimaryOwner && jsx.jsx(MirasimPowertoolsDashboardModalV1, { client }),
+      popoverNode,
+      MirasimPowertoolsBusV1.isOwner(ownerId) && jsx.jsx(MirasimPowertoolsModalV1, { client }),
     ],
   });
 }

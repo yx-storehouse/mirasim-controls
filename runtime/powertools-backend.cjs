@@ -153,11 +153,12 @@ var __mirasimPowertoolsRpc = (() => {
   ]);
 
   const MODEL_COLORS = [
-    "#3B82F6", "#F97316", "#10B981", "#8B5CF6", "#EC4899",
-    "#06B6D4", "#EAB308", "#EF4444", "#6366F1", "#14B8A6",
+    "#3B69CF", "#C86B2D", "#16A34A", "#8B5CF6", "#E11D48",
+    "#0891B2", "#CA8A04", "#DC2626", "#6366F1", "#14B8A6",
   ];
 
   const dbCache = new Map();
+  const transcriptCache = new Map();
   const DB_CACHE_LIMIT = 256;
   let settingsCache = null;
 
@@ -168,7 +169,9 @@ var __mirasimPowertoolsRpc = (() => {
     const cr = src.composerContextRing && typeof src.composerContextRing === "object" ? src.composerContextRing : {};
     const so = src.sources && typeof src.sources === "object" ? src.sources : {};
     const cp = src.customPricing && typeof src.customPricing === "object" && !Array.isArray(src.customPricing) ? src.customPricing : {};
-    const palettes = new Set(["gemini", "cyan", "emerald", "sunset", "rainbow"]);
+    const legacyPaletteMap = { cyan: "aurora", emerald: "aurora", sunset: "colorful", rainbow: "colorful" };
+    const palettes = new Set(["gemini", "aurora", "colorful", "neon", "accent"]);
+    const rawPal = legacyPaletteMap[wb.palette] || wb.palette;
     const cleanPricing = {};
     for (const [k, v] of Object.entries(cp)) {
       const key = String(k || "").trim().toLowerCase().slice(0, 80);
@@ -185,7 +188,7 @@ var __mirasimPowertoolsRpc = (() => {
     return {
       workingBeam: {
         enabled: wb.enabled !== false,
-        palette: palettes.has(wb.palette) ? wb.palette : "gemini",
+        palette: palettes.has(rawPal) ? rawPal : "gemini",
         speed: Number.isFinite(speed) ? Math.min(200, Math.max(40, Math.round(speed))) : 100,
       },
       composerTps: {
@@ -364,6 +367,28 @@ var __mirasimPowertoolsRpc = (() => {
     return { costUsd: Number.isFinite(usd) ? usd : 0, priced: true };
   }
 
+  function robustPeakTps(rows) {
+    if (!Array.isArray(rows) || !rows.length) return null;
+    const valid = [];
+    for (const r of rows) {
+      if (!r || r.role === "checkpoint") continue;
+      if (!(r.tps > 0) || !Number.isFinite(r.tps) || r.tps >= 5000) continue;
+      if (!((r.outputTokens || 0) >= 20 && (r.tpsDurationMs || 0) > 0)) continue;
+      valid.push({ tps: r.tps, out: r.outputTokens || 0, streamMs: r.streamingMs || 0, streamed: Boolean(r.streamed) });
+    }
+    if (!valid.length) return null;
+    const sustained = valid.filter(v => v.out >= 100 && (v.streamed ? v.streamMs >= 2500 : true));
+    const pool = (sustained.length >= 3 ? sustained : valid).map(v => v.tps).sort((a, b) => a - b);
+    if (pool.length >= 5) {
+      const q1 = pool[Math.floor((pool.length - 1) * 0.25)];
+      const q3 = pool[Math.floor((pool.length - 1) * 0.75)];
+      const fence = q3 + 1.5 * Math.max(0, q3 - q1);
+      const fenced = pool.filter(v => v <= fence);
+      if (fenced.length) return Number(fenced[fenced.length - 1].toFixed(1));
+    }
+    return Number(pool[pool.length - 1].toFixed(1));
+  }
+
   function resolveSpeed(outputTokens, ttftMs, streamingMs, durationMs) {
     const outTok = Number.isFinite(outputTokens) && outputTokens > 0 ? outputTokens : 0;
     const totalMs = Number.isFinite(durationMs) && durationMs > 0
@@ -435,6 +460,112 @@ var __mirasimPowertoolsRpc = (() => {
     };
   }
 
+  function parseWorkspaceUri(uri) {
+    const raw = String(uri || "").trim();
+    if (!raw) return null;
+    let p = raw;
+    if (/^file:\\/\\//i.test(p)) {
+      p = p.replace(/^file:\\/\\//i, "");
+      if (/^localhost\\//i.test(p)) p = p.slice("localhost".length);
+    } else if (/^vscode-remote:\\/\\//i.test(p)) {
+      p = p.replace(/^vscode-remote:\\/\\/[^/]*/, "");
+    }
+    try { p = decodeURIComponent(p); } catch {}
+    p = p.replace(/\\\\/g, "/");
+    if (/^\\/[a-zA-Z]:(?:\\/|$)/.test(p)) p = p.slice(1);
+    if (p.length > 1) p = p.replace(/\\/+$/, "");
+    if (!p) return null;
+    const segments = p.split("/").filter(Boolean);
+    const name = segments[segments.length - 1] || p;
+    return { id: p.toLowerCase(), name, path: p };
+  }
+
+  function decodeWorkspaceMetadata(bytes) {
+    if (!bytes || !bytes.length) return null;
+    try {
+      const root = pbFields(bytes);
+      for (const buf of root.get(1) || []) {
+        if (!buf || typeof buf === "number" || !buf.length) continue;
+        try {
+          const w = pbFields(buf);
+          const parsed = parseWorkspaceUri(pbString(w, 1) || pbString(w, 2));
+          if (parsed) return parsed;
+        } catch {}
+      }
+    } catch {}
+    return null;
+  }
+
+  function mergeIntervalsMs(intervals) {
+    if (!intervals || !intervals.length) return 0;
+    const sorted = intervals
+      .filter(it => Number.isFinite(it[0]) && Number.isFinite(it[1]) && it[1] > it[0])
+      .sort((a, b) => a[0] - b[0]);
+    if (!sorted.length) return 0;
+    let total = 0;
+    let [curS, curE] = sorted[0];
+    for (let i = 1; i < sorted.length; i++) {
+      const [s, e] = sorted[i];
+      if (s <= curE) curE = Math.max(curE, e);
+      else { total += curE - curS; curS = s; curE = e; }
+    }
+    total += curE - curS;
+    return Math.round(total);
+  }
+
+  function readAgyTranscriptSummary(rootDir, conversationId, stepTimes) {
+    const file = path.join(rootDir, "brain", conversationId, ".system_generated", "logs", "transcript.jsonl");
+    if (!fs.existsSync(file)) return null;
+    let st;
+    try { st = fs.statSync(file); } catch { return null; }
+    const stamp = st.mtimeMs + ":" + st.size;
+    const cached = transcriptCache.get(file);
+    if (cached && cached.stamp === stamp) return cached.value;
+    try {
+      const raw = fs.readFileSync(file, "utf8");
+      const lines = raw.split("\\n");
+      let turns = 0, steps = 0, toolCalls = 0, title = "";
+      const toolIntervals = [];
+      for (const line of lines) {
+        if (!line || line[0] !== "{") continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        const tp = obj.type || "";
+        if (tp === "USER_INPUT") {
+          if (/^Error: The stream was interrupted/i.test(obj.content || "")) continue;
+          turns++;
+          if (!title && typeof obj.content === "string") {
+            const m = obj.content.match(/<USER_REQUEST>([\\s\\S]*?)<\\/USER_REQUEST>/);
+            const txt = (m ? m[1] : obj.content).trim().split("\\n")[0];
+            if (txt) title = txt.slice(0, 72);
+          }
+          continue;
+        }
+        steps++;
+        if (Array.isArray(obj.tool_calls) && obj.tool_calls.length) {
+          toolCalls += obj.tool_calls.length;
+        }
+        const isToolStep = /TOOL|COMMAND|VIEW_FILE|WRITE|EDIT|SEARCH|GREP|FIND|LIST_DIR|BROWSER|MCP/i.test(tp) && tp !== "PLANNER_RESPONSE";
+        if (isToolStep) {
+          if (!(Array.isArray(obj.tool_calls) && obj.tool_calls.length)) toolCalls++;
+          const tm = stepTimes?.get(obj.step_index);
+          const sMs = tm?.startedMs ?? tm?.createdMs ?? null;
+          const eMs = tm?.completedMs ?? tm?.finishedMs ?? null;
+          if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs && (eMs - sMs) < 3600e3) {
+            toolIntervals.push([sMs, eMs]);
+          }
+        }
+      }
+      const value = { turns, steps, toolCalls, toolTimeMs: mergeIntervalsMs(toolIntervals), title };
+      transcriptCache.delete(file);
+      if (transcriptCache.size >= 128) transcriptCache.delete(transcriptCache.keys().next().value);
+      transcriptCache.set(file, { stamp, value });
+      return value;
+    } catch {
+      return null;
+    }
+  }
+
   function readAgyDb(dbPath, conversationId, sourceTag) {
     if (!DatabaseSync || !fs.existsSync(dbPath)) return null;
     const stamp = [dbPath, dbPath + "-wal"].map(p => {
@@ -450,6 +581,15 @@ var __mirasimPowertoolsRpc = (() => {
     try {
       db = new DatabaseSync(dbPath, { readOnly: true });
       db.exec("PRAGMA query_only=ON; PRAGMA busy_timeout=500;");
+      let workspace = null;
+      try {
+        const metaRow = db.prepare("SELECT data FROM trajectory_metadata_blob WHERE id = 'main'").get();
+        if (metaRow?.data) workspace = decodeWorkspaceMetadata(metaRow.data);
+      } catch {}
+      const projectId = workspace?.id || "__unassigned__";
+      const projectName = workspace?.name || "未归属项目";
+      const projectPath = workspace?.path || "";
+
       const gens = [];
       const coveredSteps = new Set();
       const coveredIds = new Set();
@@ -469,14 +609,24 @@ var __mirasimPowertoolsRpc = (() => {
         hasStepType = cols.includes("step_type");
       } catch {}
       const sql = hasStepType ? "SELECT idx, step_type, metadata FROM steps ORDER BY idx" : "SELECT idx, metadata FROM steps ORDER BY idx";
+      let stepCount = 0;
+      const stepToolIntervals = [];
       for (const row of db.prepare(sql).all()) {
+        stepCount++;
         try {
           const f = pbFields(row.metadata);
           const createdMs = pbMs(pbFirst(f, 1));
           const finishedMs = pbMs(pbFirst(f, 7));
           const completedMs = pbMs(pbFirst(f, 8));
           const startedMs = pbMs(pbFirst(f, 32));
-          times.set(row.idx, { createdMs, finishedMs, completedMs, startedMs });
+          times.set(row.idx, { createdMs, finishedMs, completedMs, startedMs, stepType: hasStepType ? row.step_type : null });
+          if (hasStepType && row.step_type !== 1 && row.step_type !== 14 && row.step_type !== 23) {
+            const sMs = startedMs ?? createdMs;
+            const eMs = completedMs ?? finishedMs;
+            if (Number.isFinite(sMs) && Number.isFinite(eMs) && eMs > sMs && (eMs - sMs) < 3600e3) {
+              stepToolIntervals.push([sMs, eMs]);
+            }
+          }
           if (hasStepType && row.step_type === 23 && !coveredSteps.has(row.idx)) {
             const u9 = f.has(9) ? pbNested(f, 9) : null;
             const hasU9 = Boolean(u9 && u9.size && (pbFirst(u9, 2, 0) > 0 || pbFirst(u9, 3, 0) > 0 || pbFirst(u9, 5, 0) > 0));
@@ -498,6 +648,9 @@ var __mirasimPowertoolsRpc = (() => {
                   agent: "antigravity",
                   source: sourceTag,
                   sessionId: conversationId,
+                  projectId,
+                  projectName,
+                  projectPath,
                   rawModel: KNOWN_AGY_ENUMS.get(mEnum) || "gemini-4-hydrogen",
                   model: canonicalModelKey(KNOWN_AGY_ENUMS.get(mEnum) || "gemini-4-hydrogen", ""),
                   role: "checkpoint",
@@ -517,6 +670,7 @@ var __mirasimPowertoolsRpc = (() => {
                   durationMs: dur,
                   tps: outTok > 0 && dur > 0 ? Number((outTok * 1000 / dur).toFixed(1)) : null,
                   tpsDurationMs: dur,
+                  streamed: false,
                   rawCostUsd: null,
                   context: null,
                 });
@@ -543,6 +697,9 @@ var __mirasimPowertoolsRpc = (() => {
           agent: "antigravity",
           source: sourceTag,
           sessionId: conversationId,
+          projectId,
+          projectName,
+          projectPath,
           rawModel: g.modelName || model,
           model,
           role: g.role || "",
@@ -562,12 +719,26 @@ var __mirasimPowertoolsRpc = (() => {
           durationMs: spd.durationMs,
           tps: spd.tps,
           tpsDurationMs: spd.tpsDurationMs,
+          streamed: spd.streamed,
           rawCostUsd: null,
           context: g.context,
         });
       }
       for (const ce of checkpointEvents) events.push(ce);
-      const value = { conversationId, source: sourceTag, events, latestContext, mtimeMs: fallbackMs || 0 };
+      const value = {
+        conversationId,
+        source: sourceTag,
+        workspace,
+        projectId,
+        projectName,
+        projectPath,
+        stepCount,
+        times,
+        fallbackToolTimeMs: mergeIntervalsMs(stepToolIntervals),
+        events,
+        latestContext,
+        mtimeMs: fallbackMs || 0,
+      };
       dbCache.delete(dbPath);
       if (dbCache.size >= DB_CACHE_LIMIT) dbCache.delete(dbCache.keys().next().value);
       dbCache.set(dbPath, { stamp, value });
@@ -657,12 +828,21 @@ var __mirasimPowertoolsRpc = (() => {
       const rawModel = String(r.model || r.modelAsked || "").trim();
       const model = canonicalModelKey(rawModel, "");
       const tps = out > 0 && dur != null && dur > 0 ? Number((out * 1000 / dur).toFixed(1)) : null;
+      const wsRaw = String(r.workspace || r.cwd || r.repo || "").trim();
+      const wsParsed = wsRaw ? parseWorkspaceUri(wsRaw) : null;
+      const wsLabel = String(r.workspaceLabel || "").trim();
+      const projectName = wsLabel || wsParsed?.name || "未归属项目";
+      const projectPath = wsParsed?.path || wsRaw || "";
+      const projectId = (wsParsed?.id || wsLabel.toLowerCase() || "__unassigned__");
       return {
         id: r.callId || r.id || ("tr:" + r.ts + ":" + i),
         ts: Number(r.ts) || 0,
         agent: String(r.agent || "unknown").toLowerCase(),
         source: "mirasim-traffic",
         sessionId: String(r.sessionId || ""),
+        projectId,
+        projectName,
+        projectPath,
         rawModel: rawModel || model,
         model,
         role: "",
@@ -682,6 +862,7 @@ var __mirasimPowertoolsRpc = (() => {
         durationMs: dur,
         tps,
         tpsDurationMs: dur,
+        streamed: false,
         rawCostUsd: typeof r.costUsd === "number" && Number.isFinite(r.costUsd) ? r.costUsd : null,
         leg: r.leg || "",
         provider: r.provider || "",
@@ -709,6 +890,10 @@ var __mirasimPowertoolsRpc = (() => {
       const c = computeCostUsd(ev, settings);
       ev.costUsd = c.costUsd;
       ev.priced = c.priced;
+      const promptTot = (ev.inputTokens || 0) + (ev.cacheReadTokens || 0) + (ev.cacheWriteTokens || 0);
+      ev.cacheHitRate = promptTot > 0 ? Number(((ev.cacheReadTokens || 0) * 100 / promptTot).toFixed(1)) : null;
+      ev.cacheDrop = Boolean(promptTot >= 30000 && ev.cacheHitRate != null && ev.cacheHitRate < 20 && (ev.inputTokens || 0) >= 25000);
+      ev.displayModel = ev.rawModel || ev.model || "unknown";
     }
     merged.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     return merged;
@@ -759,15 +944,18 @@ var __mirasimPowertoolsRpc = (() => {
     return Math.min(99.9, Number((ok * 100 / calls).toFixed(1)));
   }
 
-  function buildOverview(events, win, agentFilter, settings) {
+  function buildOverview(events, win, agentFilter, settings, modelFilter) {
     const agentCounts = new Map();
     for (const ev of events) {
       const a = ev.agent || "unknown";
       agentCounts.set(a, (agentCounts.get(a) || 0) + 1);
     }
-    const filtered = agentFilter && agentFilter !== "all"
+    const agentFiltered = agentFilter && agentFilter !== "all"
       ? events.filter(e => e.agent === agentFilter)
       : events;
+    const filtered = modelFilter && modelFilter !== "all"
+      ? agentFiltered.filter(e => e.model === modelFilter)
+      : agentFiltered;
 
     let success = 0, errors = 0, retries = 0;
     let inputTokens = 0, outputTokens = 0, cacheReadTokens = 0, cacheWriteTokens = 0, totalTokens = 0;
@@ -795,8 +983,9 @@ var __mirasimPowertoolsRpc = (() => {
     const cacheHitRate = promptTotal > 0 ? Number((cacheReadTokens * 100 / promptTotal).toFixed(1)) : 0;
     const avgCostUsd = pricedCalls > 0 ? costUsd / pricedCalls : 0;
     const avgTps = tpsMsSum > 0 ? Number((tpsOutSum * 1000 / tpsMsSum).toFixed(1)) : null;
+    const robustPeak = robustPeakTps(filtered);
 
-    // Effective span for sparklines / heatmap / health timeline
+    // Effective span for sparklines / heatmap / health timeline / projects
     let effFrom = win.fromMs;
     const effTo = win.toMs;
     if (effFrom <= 0) {
@@ -818,8 +1007,8 @@ var __mirasimPowertoolsRpc = (() => {
       sparkCost[idx] += ev.costUsd || 0;
     }
 
-    // 2. Heatmap (7 rows x 32 cols = 224 cells)
-    const hmRows = 7, hmCols = 32, hmTotal = hmRows * hmCols;
+    // 2. Heatmap (7 rows x 53 cols = 371 cells, column-major matching agy-powertools)
+    const hmRows = 7, hmCols = 53, hmTotal = hmRows * hmCols;
     const cellSpan = span / hmTotal;
     const hmCells = Array.from({ length: hmTotal }, (_, i) => ({
       startMs: Math.round(effFrom + i * cellSpan),
@@ -839,21 +1028,58 @@ var __mirasimPowertoolsRpc = (() => {
       if (c.costUsd > maxCost) maxCost = c.costUsd;
     }
 
-    // 3. Model Health Timeline (top 8 models, 28 slots each)
+    // 3. Model Health Timeline & Rich Model Stats Table (32 slots each)
+    const healthSlotsN = 32;
     const byModel = new Map();
     for (const ev of filtered) {
       const key = ev.model || "unknown";
       let entry = byModel.get(key);
       if (!entry) {
-        entry = { model: key, agent: ev.agent, calls: 0, ok: 0, errors: 0, retries: 0, tokens: 0, costUsd: 0, slots: Array.from({ length: 28 }, (_, i) => ({ startMs: Math.round(effFrom + (i * span) / 28), endMs: Math.round(effFrom + ((i + 1) * span) / 28), ok: 0, err: 0, retries: 0 })) };
+        entry = {
+          model: key,
+          agent: ev.agent,
+          calls: 0,
+          ok: 0,
+          errors: 0,
+          retries: 0,
+          tokens: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          pricedCalls: 0,
+          ttftSum: 0,
+          ttftCount: 0,
+          tpsOut: 0,
+          tpsMs: 0,
+          peakTps: 0,
+          evRows: [],
+          slots: Array.from({ length: healthSlotsN }, (_, i) => ({
+            startMs: Math.round(effFrom + (i * span) / healthSlotsN),
+            endMs: Math.round(effFrom + ((i + 1) * span) / healthSlotsN),
+            ok: 0, err: 0, retries: 0,
+          })),
+        };
         byModel.set(key, entry);
       }
       entry.calls++;
       if (ev.ok) entry.ok++; else entry.errors++;
       entry.retries += ev.retries || 0;
       entry.tokens += ev.totalTokens || 0;
-      entry.costUsd += ev.costUsd || 0;
-      const sIdx = Math.min(27, Math.max(0, Math.floor(((ev.ts - effFrom) / span) * 28)));
+      entry.inputTokens += ev.inputTokens || 0;
+      entry.cacheReadTokens += ev.cacheReadTokens || 0;
+      entry.cacheWriteTokens += ev.cacheWriteTokens || 0;
+      entry.outputTokens += ev.outputTokens || 0;
+      if (ev.priced) { entry.pricedCalls++; entry.costUsd += ev.costUsd || 0; }
+      if (ev.ttftMs != null && ev.ttftMs > 0) { entry.ttftSum += ev.ttftMs; entry.ttftCount++; }
+      if (ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
+        entry.tpsOut += ev.outputTokens;
+        entry.tpsMs += ev.tpsDurationMs;
+        if (ev.tps > entry.peakTps && ev.tps < 5000) entry.peakTps = ev.tps;
+      }
+      entry.evRows.push(ev);
+      const sIdx = Math.min(healthSlotsN - 1, Math.max(0, Math.floor(((ev.ts - effFrom) / span) * healthSlotsN)));
       if (ev.ok) entry.slots[sIdx].ok++; else entry.slots[sIdx].err++;
       entry.slots[sIdx].retries += ev.retries || 0;
     }
@@ -866,11 +1092,11 @@ var __mirasimPowertoolsRpc = (() => {
       successRate: formatSuccessRate(m.ok, m.calls),
       slots: m.slots.map(s => ({
         ...s,
-        status: s.ok === 0 && s.err === 0 ? "empty" : s.err > 0 ? (s.ok === 0 ? "err" : "warn") : "ok",
+        status: s.ok === 0 && s.err === 0 ? "empty" : s.err > 0 ? "err" : "ok",
       })),
     }));
 
-    // 4. Distribution (Token & Cost Donut charts)
+    // 4. Distribution (Token & Cost Donut charts) & Model Stats Table
     const distribution = modelList.map((m, idx) => ({
       model: m.model,
       agent: m.agent,
@@ -878,9 +1104,91 @@ var __mirasimPowertoolsRpc = (() => {
       tokens: m.tokens,
       tokenPct: totalTokens > 0 ? Number((m.tokens * 100 / totalTokens).toFixed(1)) : 0,
       costUsd: m.costUsd,
+      priced: m.pricedCalls > 0,
       costPct: costUsd > 0 ? Number((m.costUsd * 100 / costUsd).toFixed(1)) : 0,
       color: MODEL_COLORS[idx % MODEL_COLORS.length],
     }));
+
+    const modelStats = modelList.map((m, idx) => {
+      const mPrompt = m.inputTokens + m.cacheReadTokens + m.cacheWriteTokens;
+      return {
+        model: m.model,
+        agent: m.agent,
+        calls: m.calls,
+        ok: m.ok,
+        errors: m.errors,
+        tokens: m.tokens,
+        cacheHitRate: mPrompt > 0 ? Number((m.cacheReadTokens * 100 / mPrompt).toFixed(1)) : null,
+        costUsd: m.costUsd,
+        priced: m.pricedCalls > 0,
+        avgTtftMs: m.ttftCount > 0 ? Math.round(m.ttftSum / m.ttftCount) : null,
+        avgTps: m.tpsMs > 0 ? Number((m.tpsOut * 1000 / m.tpsMs).toFixed(1)) : null,
+        peakTps: robustPeakTps(m.evRows) ?? (m.peakTps > 0 ? Number(m.peakTps.toFixed(1)) : null),
+        color: MODEL_COLORS[idx % MODEL_COLORS.length],
+      };
+    });
+
+    // 5. Project Usage Breakdown (28-bucket mini heatmap per project)
+    const projBucketsN = 28;
+    const byProject = new Map();
+    for (const ev of filtered) {
+      const pid = ev.projectId || "__unassigned__";
+      let p = byProject.get(pid);
+      if (!p) {
+        p = {
+          id: pid,
+          name: ev.projectName || "未归属项目",
+          path: ev.projectPath || "",
+          requests: 0,
+          sessions: new Set(),
+          tokens: 0,
+          inputTokens: 0,
+          cacheReadTokens: 0,
+          cacheWriteTokens: 0,
+          outputTokens: 0,
+          costUsd: 0,
+          pricedCalls: 0,
+          buckets: Array.from({ length: projBucketsN }, (_, i) => ({
+            startMs: Math.round(effFrom + (i * span) / projBucketsN),
+            endMs: Math.round(effFrom + ((i + 1) * span) / projBucketsN),
+            tokens: 0, requests: 0, costUsd: 0,
+          })),
+        };
+        byProject.set(pid, p);
+      }
+      p.requests++;
+      if (ev.sessionId) p.sessions.add(ev.sessionId);
+      p.tokens += ev.totalTokens || 0;
+      p.inputTokens += ev.inputTokens || 0;
+      p.cacheReadTokens += ev.cacheReadTokens || 0;
+      p.cacheWriteTokens += ev.cacheWriteTokens || 0;
+      p.outputTokens += ev.outputTokens || 0;
+      if (ev.priced) { p.pricedCalls++; p.costUsd += ev.costUsd || 0; }
+      const bIdx = Math.min(projBucketsN - 1, Math.max(0, Math.floor(((ev.ts - effFrom) / span) * projBucketsN)));
+      p.buckets[bIdx].tokens += ev.totalTokens || 0;
+      p.buckets[bIdx].requests += 1;
+      p.buckets[bIdx].costUsd += ev.costUsd || 0;
+    }
+    const projectList = [...byProject.values()].sort((a, b) => b.tokens - a.tokens || b.requests - a.requests);
+    const projects = projectList.map((p, idx) => {
+      const pPrompt = p.inputTokens + p.cacheReadTokens + p.cacheWriteTokens;
+      return {
+        id: p.id,
+        name: p.name,
+        path: p.path,
+        requests: p.requests,
+        conversations: p.sessions.size,
+        tokens: p.tokens,
+        tokenPct: totalTokens > 0 ? Number((p.tokens * 100 / totalTokens).toFixed(1)) : 0,
+        requestPct: totalRequests > 0 ? Number((p.requests * 100 / totalRequests).toFixed(1)) : 0,
+        costUsd: p.costUsd,
+        priced: p.pricedCalls > 0,
+        costPct: costUsd > 0 ? Number((p.costUsd * 100 / costUsd).toFixed(1)) : 0,
+        cacheHitRate: pPrompt > 0 ? Number((p.cacheReadTokens * 100 / pPrompt).toFixed(1)) : null,
+        color: MODEL_COLORS[idx % MODEL_COLORS.length],
+        buckets: p.buckets,
+      };
+    });
 
     const agents = [
       { id: "all", count: events.length },
@@ -891,6 +1199,7 @@ var __mirasimPowertoolsRpc = (() => {
       window: { ...win, effFromMs: effFrom, effToMs: effTo },
       currency: settings.currency,
       fxRateCny: settings.fxRateCny,
+      modelFilter: modelFilter && modelFilter !== "all" ? modelFilter : null,
       summary: {
         requests: totalRequests,
         success,
@@ -908,12 +1217,14 @@ var __mirasimPowertoolsRpc = (() => {
         pricedCalls,
         totalCalls: totalRequests,
         avgTps,
-        peakTps: peakTps > 0 ? Number(peakTps.toFixed(1)) : null,
+        peakTps: robustPeak ?? (peakTps > 0 ? Number(peakTps.toFixed(1)) : null),
       },
       sparklines: { requests: sparkReq, tokens: sparkTok, cost: sparkCost },
       heatmap: { rows: hmRows, cols: hmCols, maxTok, maxReq, maxCost, cells: hmCells },
       modelHealth,
       distribution,
+      modelStats,
+      projects,
       agents,
     };
   }
@@ -931,7 +1242,7 @@ var __mirasimPowertoolsRpc = (() => {
     if (safe) {
       for (const root of roots) {
         const direct = path.join(root.dir, "conversations", sessionId + ".db");
-        if (fs.existsSync(direct)) return { dbPath: direct, convId: sessionId, tag: root.tag };
+        if (fs.existsSync(direct)) return { dbPath: direct, rootDir: root.dir, convId: sessionId, tag: root.tag };
       }
     }
     return null;
@@ -951,6 +1262,7 @@ var __mirasimPowertoolsRpc = (() => {
     let events = [];
     let latestContext = null;
     let inFlight = null;
+    let turns = null, stepCount = null, toolCalls = null, toolTimeMs = null, projectName = null;
 
     try {
       const liveCalls = server?.["host"]?.["inFlightModelCalls"]?.() || [];
@@ -973,6 +1285,17 @@ var __mirasimPowertoolsRpc = (() => {
             return { ...ev, costUsd: c.costUsd, priced: c.priced };
           });
           latestContext = parsed.latestContext;
+          projectName = parsed.projectName || null;
+          stepCount = parsed.stepCount || null;
+          const tr = readAgyTranscriptSummary(found.rootDir, found.convId, parsed.times);
+          if (tr) {
+            turns = tr.turns || null;
+            if (tr.steps > 0) stepCount = Math.max(stepCount || 0, tr.steps);
+            toolCalls = tr.toolCalls;
+            toolTimeMs = tr.toolTimeMs > 0 ? tr.toolTimeMs : (parsed.fallbackToolTimeMs || null);
+          } else if (parsed.fallbackToolTimeMs > 0) {
+            toolTimeMs = parsed.fallbackToolTimeMs;
+          }
         }
       }
     }
@@ -985,19 +1308,25 @@ var __mirasimPowertoolsRpc = (() => {
         const c = computeCostUsd(ev, settings);
         return { ...ev, costUsd: c.costUsd, priced: c.priced };
       });
+      if (events.length && !projectName) projectName = events[events.length - 1]?.projectName || null;
     }
 
     events.sort((a, b) => (a.ts || 0) - (b.ts || 0));
     const mainEvents = events.filter(e => e.role !== "checkpoint");
     const lastWithTps = [...mainEvents].reverse().find(e => e.tps != null && e.tps > 0);
     let tpsOut = 0, tpsMs = 0, peakTps = 0, ttftSum = 0, ttftCount = 0;
-    let totalIn = 0, totalOut = 0, totalCache = 0, totalCost = 0, errCount = 0;
+    let totalIn = 0, totalOut = 0, totalCache = 0, totalThinking = 0, totalCost = 0, errCount = 0;
+    let modelTimeMs = 0;
     for (const ev of events) {
       totalIn += ev.inputTokens || 0;
       totalOut += ev.outputTokens || 0;
       totalCache += ev.cacheReadTokens || 0;
+      totalThinking += ev.reasoningTokens || 0;
       totalCost += ev.costUsd || 0;
       if (!ev.ok) errCount++;
+      if (ev.durationMs != null && ev.durationMs > 0 && ev.durationMs < 3600e3) {
+        modelTimeMs += ev.durationMs;
+      }
       if (ev.role !== "checkpoint" && ev.tps != null && ev.tps > 0 && ev.outputTokens >= 20 && ev.tpsDurationMs > 0) {
         tpsOut += ev.outputTokens;
         tpsMs += ev.tpsDurationMs;
@@ -1007,22 +1336,50 @@ var __mirasimPowertoolsRpc = (() => {
     }
     const lastEv = mainEvents[mainEvents.length - 1] || events[events.length - 1] || null;
     const promptTot = totalIn + totalCache;
+    const recentSpeedSeries = mainEvents
+      .filter(e => e.tps != null && e.tps > 0 && e.tps < 5000)
+      .slice(-14)
+      .map((e, i) => ({
+        idx: i + 1,
+        tps: e.tps,
+        outputTokens: e.outputTokens || 0,
+        thinkingTokens: e.reasoningTokens || 0,
+        ttftMs: e.ttftMs ?? null,
+        durationMs: e.durationMs ?? null,
+        streamed: Boolean(e.streamed),
+        model: e.displayModel || e.rawModel || e.model || "",
+        ts: e.ts || 0,
+      }));
     return {
       sessionKey,
+      sessionId: rawId || null,
       agent,
+      projectName,
+      turns,
+      stepCount,
+      toolCalls,
       tps: lastWithTps?.tps ?? null,
       avgTps: tpsMs > 0 ? Number((tpsOut * 1000 / tpsMs).toFixed(1)) : null,
-      peakTps: peakTps > 0 ? Number(peakTps.toFixed(1)) : null,
+      peakTps: robustPeakTps(mainEvents) ?? (peakTps > 0 ? Number(peakTps.toFixed(1)) : null),
       avgTtftMs: ttftCount > 0 ? Math.round(ttftSum / ttftCount) : null,
       latestOutputTokens: lastEv?.outputTokens ?? null,
+      latestTtftMs: lastEv?.ttftMs ?? null,
+      latestTpsMode: lastWithTps?.streamed ? "stream" : "whole",
+      totalTokens: totalIn + totalCache + totalOut,
       totalOutputTokens: totalOut,
       totalInputTokens: totalIn,
       totalCacheReadTokens: totalCache,
+      thinkingTokens: totalThinking,
+      thinkingPct: totalOut > 0 && totalThinking > 0 ? Math.min(100, Math.round((totalThinking * 100) / totalOut)) : null,
       cacheHitRate: promptTot > 0 ? Number((totalCache * 100 / promptTot).toFixed(1)) : null,
       requestCount: events.length,
       errorCount: errCount,
+      modelTimeMs: modelTimeMs > 0 ? Math.round(modelTimeMs) : null,
+      toolTimeMs: toolTimeMs != null && toolTimeMs > 0 ? Math.round(toolTimeMs) : null,
       totalCostUsd: totalCost,
       model: lastEv?.model || inFlight?.model || null,
+      displayModel: lastEv?.displayModel || lastEv?.rawModel || lastEv?.model || inFlight?.model || null,
+      recentSpeedSeries,
       context: latestContext ? {
         usedTokens: latestContext.usedTokens,
         maxTokens: latestContext.maxTokens,
@@ -1066,19 +1423,51 @@ var __mirasimPowertoolsRpc = (() => {
       if (action === "overview") {
         const win = resolveWindow(params.range || "week_window");
         const events = await collectAllEvents(server, client, deps, settings, win.fromMs, win.toMs);
-        return reply(true, buildOverview(events, win, params.agentFilter || "all", settings));
+        return reply(true, buildOverview(events, win, params.agentFilter || "all", settings, params.modelFilter || "all"));
       }
       if (action === "events") {
         const win = resolveWindow(params.range || "week_window");
         const all = await collectAllEvents(server, client, deps, settings, win.fromMs, win.toMs);
         const models = [...new Set(all.map(e => e.model).filter(Boolean))].sort();
+        const sessionMap = new Map();
+        const projectMap = new Map();
+        for (const ev of all) {
+          if (ev.sessionId) {
+            let s = sessionMap.get(ev.sessionId);
+            if (!s) {
+              s = { id: ev.sessionId, projectName: ev.projectName || "", count: 0, latestTs: ev.ts || 0 };
+              sessionMap.set(ev.sessionId, s);
+            }
+            s.count++;
+            if ((ev.ts || 0) > s.latestTs) s.latestTs = ev.ts || 0;
+          }
+          const pid = ev.projectId || "__unassigned__";
+          let p = projectMap.get(pid);
+          if (!p) { p = { id: pid, name: ev.projectName || "未归属项目", count: 0 }; projectMap.set(pid, p); }
+          p.count++;
+        }
+        const sessions = [...sessionMap.values()]
+          .sort((a, b) => b.latestTs - a.latestTs)
+          .slice(0, 40)
+          .map(s => ({
+            id: s.id,
+            label: (s.projectName && s.projectName !== "未归属项目" ? s.projectName + " · " : "") + s.id.slice(0, 8),
+            count: s.count,
+          }));
+        const projects = [...projectMap.values()].sort((a, b) => b.count - a.count);
         const q = String(params.search || "").trim().toLowerCase();
+        const statusFilter = String(params.statusFilter || "all");
         const filtered = all.filter(ev => {
           if (params.kind === "errors" && ev.ok && !(ev.retries > 0)) return false;
+          if (statusFilter === "success" && !ev.ok) return false;
+          if (statusFilter === "error" && ev.ok) return false;
+          if (statusFilter === "cache-drop" && !ev.cacheDrop) return false;
           if (params.agentFilter && params.agentFilter !== "all" && ev.agent !== params.agentFilter) return false;
           if (params.modelFilter && params.modelFilter !== "all" && ev.model !== params.modelFilter) return false;
+          if (params.projectFilter && params.projectFilter !== "all" && (ev.projectId || "__unassigned__") !== params.projectFilter) return false;
+          if (params.sessionFilter && params.sessionFilter !== "all" && ev.sessionId !== params.sessionFilter) return false;
           if (q) {
-            const hay = (ev.model + " " + ev.agent + " " + ev.error + " " + ev.sessionId + " " + (ev.retryErrors || []).join(" ")).toLowerCase();
+            const hay = (ev.displayModel + " " + ev.model + " " + ev.agent + " " + (ev.projectName || "") + " " + ev.error + " " + ev.sessionId + " " + (ev.retryErrors || []).join(" ")).toLowerCase();
             if (!hay.includes(q)) return false;
           }
           return true;
@@ -1093,6 +1482,8 @@ var __mirasimPowertoolsRpc = (() => {
           pageSize,
           totalPages: Math.max(1, Math.ceil(filtered.length / pageSize)),
           models,
+          sessions,
+          projects,
           currency: settings.currency,
           fxRateCny: settings.fxRateCny,
         });

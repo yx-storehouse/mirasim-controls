@@ -114,16 +114,19 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
   const sampleTrafficRows = [
     {
       callId: 'c1', ts: now - 120000, agent: 'claude', sessionId: 'sess-claude-1',
+      workspaceLabel: 'excl', workspace: 'C:\\Users\\Administrator\\Desktop\\excl',
       model: 'claude-sonnet-4-6', status: 200, durationMs: 4000, usage: 'metered',
       input: 10000, output: 400, cacheRead: 90000, cacheWrite: 0, costUsd: 0.063,
     },
     {
       callId: 'c2', ts: now - 60000, agent: 'codex', sessionId: 'sess-codex-1',
+      workspaceLabel: 'Kameleo', workspace: 'C:\\Users\\Administrator\\Desktop\\Kameleo',
       model: 'gpt-5.3-codex', status: 200, durationMs: 2000, usage: 'metered',
       input: 5000, output: 300, cacheRead: 15000, cacheWrite: 0, costUsd: null,
     },
     {
       callId: 'c3', ts: now - 30000, agent: 'claude', sessionId: 'sess-claude-1',
+      workspaceLabel: 'excl', workspace: 'C:\\Users\\Administrator\\Desktop\\excl',
       model: 'claude-sonnet-4-6', status: 500, durationMs: 800, usage: 'failed',
       input: 0, output: 0, cacheRead: 0, cacheWrite: 0, error: 'HTTP 500 upstream overloaded',
     },
@@ -170,23 +173,38 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
   assert.equal(ov.summary.cacheHitRate, 87.5);
   assert.ok(ov.summary.costUsd > 0.063);
   assert.equal(ov.sparklines.requests.length, 28);
-  assert.equal(ov.heatmap.cells.length, 7 * 32);
+  assert.equal(ov.heatmap.cells.length, 7 * 53);
   assert.equal(ov.modelHealth.length, 2);
+  assert.equal(ov.modelHealth[0].slots.length, 32);
   assert.equal(ov.distribution.length, 2);
+  assert.equal(ov.modelStats.length, 2);
+  assert.equal(ov.modelStats[0].model, 'claude-sonnet-4-6');
+  assert.equal(ov.projects.length, 2);
+  assert.equal(ov.projects[0].name, 'excl');
+  assert.equal(ov.projects[0].buckets.length, 28);
 
-  // 2. Events & Errors filtering
+  // 2. Events, project drill-down, status filtering & errors
   const errs = await callRpc('events', { range: '24h', kind: 'errors' });
   assert.equal(errs.total, 1);
   assert.equal(errs.rows[0].error, 'HTTP 500 upstream overloaded');
+  const projOnly = await callRpc('events', { range: '24h', projectFilter: ov.projects[1].id });
+  assert.equal(projOnly.total, 1);
+  assert.equal(projOnly.rows[0].projectName, 'Kameleo');
+  const okOnly = await callRpc('events', { range: '24h', statusFilter: 'success' });
+  assert.equal(okOnly.total, 2);
+  assert.ok(okOnly.rows.every(r => r.ok && r.cacheHitRate != null));
 
-  // 3. SessionLive TPS
+  // 3. SessionLive TPS, recentSpeedSeries, modelTimeMs
   const live = await callRpc('sessionLive', { sessionKey: 'claude:sess-claude-1', agent: 'claude' });
   assert.equal(live.tps, 100);
   assert.equal(live.requestCount, 2);
   assert.equal(live.errorCount, 1);
   assert.equal(live.cacheHitRate, 90);
+  assert.equal(live.projectName, 'excl');
+  assert.equal(live.modelTimeMs, 4800);
+  assert.equal(live.recentSpeedSeries.length, 1);
 
-  // 4. Settings persistence (isolated inside tmpHome/.mirasim-extras/powertools-settings.json)
+  // 4. Settings persistence & legacy palette migration (isolated inside tmpHome/.mirasim-extras/powertools-settings.json)
   const saved = await callRpc('saveSettings', {
     settings: {
       workingBeam: { enabled: true, palette: 'cyan', speed: 140 },
@@ -195,7 +213,9 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
       customPricing: { 'my-custom-model': { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1 } },
     },
   });
-  assert.equal(saved.settings.workingBeam.palette, 'cyan');
+  assert.equal(saved.settings.workingBeam.palette, 'aurora');
+  const savedNeon = await callRpc('saveSettings', { settings: { workingBeam: { palette: 'neon' } } });
+  assert.equal(savedNeon.settings.workingBeam.palette, 'neon');
   assert.equal(saved.settings.workingBeam.speed, 140);
   assert.equal(saved.settings.currency, 'CNY');
   assert.equal(saved.settings.customPricing['my-custom-model'].output, 5);
@@ -219,8 +239,11 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
     routeFunction: 'Oke',
   });
   assert.ok(patched.source.includes('MirasimPowertoolsComposerV1'));
-  assert.ok(patched.source.includes('const host = Ue();'));
-  assert.ok(patched.source.includes('client = host?.session?.client ?? null;'));
+  assert.ok(patched.source.includes('try { host = Ue(); } catch {}'));
+  assert.ok(patched.source.includes('const client = host?.session?.client ?? null;'));
+  assert.ok(patched.source.includes('MPT_BEAM_FRAG_SRC'));
+  assert.ok(patched.source.includes('MirasimPowertoolsSessionSparkV1'));
+  assert.ok(patched.source.includes('var(--surface-0'));
   assert.ok(!patched.source.includes('undefined('), 'rendered template must never emit undefined()');
   assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:o,gauge:Se'));
   assert.ok(patched.source.includes('ys.createPortal'));
