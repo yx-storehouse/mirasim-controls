@@ -48,7 +48,7 @@ function syntheticFrontendSource() {
     '      t.jsxs("div",{"data-composer":"controls",children:[',
     '        t.jsx("button",{}),',
     '        t.jsx("div",{className:"flex-1"}),',
-    '        t.jsx(Lve,{busy:o,backgroundBusy:!!i,scheduleArmed:vs,sendReady:yr})',
+    '        t.jsx(Lve,{busy:o,backgroundBusy:!!i,scheduleArmed:vs,sendReady:yr,working:nt||c||Ta})',
     '      ]})',
     '    ]}),',
     '    t.jsx(T9,{sessionKey:lt??null}),t.jsx("div",{className:"ml-auto flex shrink-0",children:t.jsx(tT,{gauge:Se,t:n,form:"bar"})})',
@@ -146,6 +146,8 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
       host: {
         bankRunningDirectTurns() {},
         inFlightModelCalls() { return []; },
+        snapByKey: new Map([['claude:sess-claude-1', { snap: { phase: 'awaiting', interactions: [{ promptId: 'q1' }] } }]]),
+        codexQuestions: new Set(),
         async getUsage() { return { capturedAt: now }; },
       },
     };
@@ -203,6 +205,9 @@ test('powertools backend runtime aggregates traffic calls, computes KPIs/heatmap
   assert.equal(live.projectName, 'excl');
   assert.equal(live.modelTimeMs, 4800);
   assert.equal(live.recentSpeedSeries.length, 1);
+  assert.equal(live.awaiting, true);
+  assert.equal(live.phase, 'awaiting');
+  assert.equal(live.interactionCount, 1);
 
   // 4. Settings persistence & legacy palette migration (isolated inside tmpHome/.mirasim-extras/powertools-settings.json)
   const saved = await callRpc('saveSettings', {
@@ -231,6 +236,8 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.equal(det.metadata.agentVar, 'p');
   assert.equal(det.metadata.busyVar, 'o');
   assert.equal(det.metadata.bgBusyVar, 'i');
+  assert.equal(det.metadata.submittingVar, 'nt');
+  assert.equal(det.metadata.sendingVar, 'c');
   assert.equal(det.metadata.sessionKeyVar, 'lt');
   assert.equal(det.metadata.gaugeVar, 'Se');
   assert.equal(det.metadata.portalObj, 'ys');
@@ -246,7 +253,8 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.ok(patched.source.includes('MirasimPowertoolsSessionSparkV1'));
   assert.ok(patched.source.includes('var(--surface-0'));
   assert.ok(!patched.source.includes('undefined('), 'rendered template must never emit undefined()');
-  assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:!!(o||i),gauge:Se'));
+  assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:!!(o||i),sending:!!(nt||c),gauge:Se'));
+  assert.ok(patched.source.includes('u_breathe'), 'WebGL shader must support awaiting breathing mode');
   assert.ok(patched.source.includes('st.glCanvas !== canvas'), 'WebGL beam must rebind if canvas node changes');
   assert.ok(patched.source.includes('if (!st.active && st.fade <= 0.001)'), 'WebGL beam must never abort RAF while active');
   assert.ok(patched.source.includes('ys.createPortal'));

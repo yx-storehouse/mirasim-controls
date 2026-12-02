@@ -8,7 +8,7 @@ const MirasimPowertoolsBusV1 = (() => {
     tab: "overview",
     drillFilter: null,
     settings: {
-      workingBeam: { enabled: true, palette: "gemini", speed: 100 },
+      workingBeam: { enabled: true, palette: "gemini", speed: 100, awaitingGlow: true },
       composerTps: { enabled: true, tone: "semantic" },
       composerContextRing: { enabled: true },
       currency: "USD",
@@ -177,6 +177,7 @@ uniform float u_glow;
 uniform float u_intensity;
 uniform float u_fade;
 uniform float u_dark;
+uniform float u_breathe;
 uniform vec4 u_colors[8];
 uniform int u_count;
 float sdRoundedBox(vec2 p, vec2 hs, float r) {
@@ -282,20 +283,34 @@ void main() {
   float insideMask = smoothstep(2.4, -0.4, sd);
   vec4 acc = vec4(0.0);
   float aParam = perimeterParam(p, hs, r);
-  float tt = (fract(aParam - u_phase) - (1.0 - u_arc)) / u_arc;
-  if (tt >= 0.0) {
-    float profile = pow(sin(PI * clamp(tt, 0.0, 1.0)), 1.2);
-    float crispBoost = mix(1.12, 1.0, u_dark);
+  if (u_breathe > 0.5) {
+    float wave = 0.5 + 0.5 * sin(u_phase * 2.0 * PI);
+    float pulse = 0.42 + 0.58 * wave;
+    float shimmer = 0.88 + 0.12 * sin(2.0 * PI * (aParam - u_phase * 0.5));
+    float crispBoost = mix(1.06, 0.96, u_dark);
     float crisp = crispBoost * (1.0 - smoothstep(0.45, 2.05, abs(sd))) * smoothstep(2.1, -0.2, sd);
     float haloWt = mix(0.46, 0.62, u_dark);
-    float halo = haloWt * exp(-distIn / max(u_glow * 0.14, 0.7)) * outsideMask;
-    vec4 c4 = samplePalette(tt);
-    float w = (crisp + halo) * profile * clamp(c4.a, 0.0, 1.0);
+    float halo = haloWt * exp(-distIn / max(u_glow * 0.18, 0.9)) * outsideMask;
+    float innerSoft = mix(0.16, 0.28, u_dark) * exp(-distIn / max(u_glow * 0.55, 2.2)) * insideMask;
+    vec4 c4 = samplePalette(0.5 + 0.42 * sin(2.0 * PI * (aParam + u_phase * 0.25)));
+    float w = (crisp + halo + innerSoft) * pulse * shimmer * clamp(c4.a, 0.0, 1.0);
     acc += vec4(c4.rgb * w, w);
+  } else {
+    float tt = (fract(aParam - u_phase) - (1.0 - u_arc)) / u_arc;
+    if (tt >= 0.0) {
+      float profile = pow(sin(PI * clamp(tt, 0.0, 1.0)), 1.2);
+      float crispBoost = mix(1.12, 1.0, u_dark);
+      float crisp = crispBoost * (1.0 - smoothstep(0.45, 2.05, abs(sd))) * smoothstep(2.1, -0.2, sd);
+      float haloWt = mix(0.46, 0.62, u_dark);
+      float halo = haloWt * exp(-distIn / max(u_glow * 0.14, 0.7)) * outsideMask;
+      vec4 c4 = samplePalette(tt);
+      float w = (crisp + halo) * profile * clamp(c4.a, 0.0, 1.0);
+      acc += vec4(c4.rgb * w, w);
+    }
+    vec4 blobs = orbitGlowBlobs(p, distIn, hs, r, max(u_glow, 0.001) * 0.72);
+    float blobGain = mix(0.32, 0.54, u_dark) * max(insideMask, 0.24 * outsideMask);
+    acc += blobGain * blobs;
   }
-  vec4 blobs = orbitGlowBlobs(p, distIn, hs, r, max(u_glow, 0.001) * 0.72);
-  float blobGain = mix(0.32, 0.54, u_dark) * max(insideMask, 0.24 * outsideMask);
-  acc += blobGain * blobs;
   float total = acc.a;
   if (total <= 0.0001) { gl_FragColor = vec4(0.0); return; }
   vec3 rgb = acc.rgb / total;
@@ -350,7 +365,15 @@ function mptResolveAccentRgb() {
   return [0.23, 0.41, 0.81];
 }
 
-function mptResolveBeamRgba(paletteKey) {
+const MPT_AWAITING_RGBA = [
+  [0.95, 0.55, 0.05, 1],
+  [0.99, 0.75, 0.15, 1],
+  [0.98, 0.62, 0.09, 1],
+  [0.94, 0.48, 0.06, 1],
+];
+
+function mptResolveBeamRgba(paletteKey, mode) {
+  if (mode === "awaiting") return MPT_AWAITING_RGBA;
   if (paletteKey === "accent") {
     const [r, g, b] = mptResolveAccentRgb();
     const hi = [Math.min(1, r * 1.18 + 0.14), Math.min(1, g * 1.18 + 0.14), Math.min(1, b * 1.18 + 0.14)];
@@ -395,7 +418,7 @@ function mptInitBeamGl(canvas) {
       loc: {
         res: u("u_res"), dpr: u("u_dpr"), size: u("u_size"), pad: u("u_pad"), radius: u("u_radius"),
         phase: u("u_phase"), arc: u("u_arc"), glow: u("u_glow"), intensity: u("u_intensity"),
-        fade: u("u_fade"), dark: u("u_dark"), colors: u("u_colors[0]"), count: u("u_count"),
+        fade: u("u_fade"), dark: u("u_dark"), breathe: u("u_breathe"), colors: u("u_colors[0]"), count: u("u_count"),
       },
     };
   } catch {
@@ -404,15 +427,21 @@ function mptInitBeamGl(canvas) {
 }
 
 function mirasimPowertoolsEnsureStyle() {
-  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v3")) return;
-  const old = document.getElementById("mirasim-powertools-style-v1");
-  if (old) old.remove();
+  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v5")) return;
+  for (const oldId of ["mirasim-powertools-style-v1", "mirasim-powertools-style-v3"]) {
+    const old = document.getElementById(oldId);
+    if (old) old.remove();
+  }
   const style = document.createElement("style");
-  style.id = "mirasim-powertools-style-v3";
+  style.id = "mirasim-powertools-style-v5";
   style.textContent = `
 @keyframes mpt-beam-dash {
   from { stroke-dashoffset: 100; }
   to { stroke-dashoffset: 0; }
+}
+@keyframes mpt-beam-breathe {
+  0%, 100% { opacity: 0.42; }
+  50% { opacity: 1; }
 }
 @keyframes mpt-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
@@ -440,6 +469,32 @@ function mirasimPowertoolsEnsureStyle() {
 }
 .mpt-beam-stroke {
   animation: mpt-beam-dash var(--mpt-beam-dur, 2.8s) linear infinite;
+}
+.mpt-beam-breathe {
+  animation: mpt-beam-breathe 2.4s ease-in-out infinite;
+}
+.mpt-awaiting-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 9999px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--th-warn-dot, #d97706) 35%, transparent);
+  background: var(--th-badge-warn-bg, color-mix(in srgb, var(--th-warn-dot, #d97706) 13%, transparent));
+  color: var(--th-badge-warn-text, var(--th-warn, #b45309));
+}
+.mpt-awaiting-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--th-warn-dot, #f59e0b);
+  animation: mpt-pulse 1.6s ease-in-out infinite;
+  flex-shrink: 0;
 }
 
 /* Composer Inline Controls */
@@ -1671,8 +1726,8 @@ function mptReleaseBeamGl(st, loseCtx = false) {
   st.glCanvas = null;
 }
 
-/* Exact WebGL SDF Composer Working Beam (ported from agy-powertools, aligned to outer border-box, multi-turn resilient!) */
-function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, portal = true }) {
+/* Exact WebGL SDF Composer Working Beam (running comet + awaiting warm amber breathing, multi-turn resilient!) */
+function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", paletteKey, speed, portal = true }) {
   const React = __REACT__;
   const jsx = __JSX__;
   const canvasRef = React.useRef(null);
@@ -1682,6 +1737,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
   const gradId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const speedScale = Math.max(0.4, Math.min(2.0, (Number(speed) || 100) / 100));
   const hostEl = composerRef?.current || null;
+  const effMode = mode === "awaiting" ? "awaiting" : "running";
 
   const animRef = React.useRef({
     phase: 0.62,
@@ -1693,6 +1749,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     glCanvas: null,
     glFailed: false,
     active: false,
+    mode: "running",
     box: null,
     paletteKey: "gemini",
     speedScale: 1,
@@ -1730,6 +1787,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
   const pad = 6;
   const st = animRef.current;
   st.active = Boolean(active);
+  st.mode = effMode;
   st.box = box;
   st.paletteKey = paletteKey || "gemini";
   st.speedScale = speedScale;
@@ -1763,7 +1821,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
     };
     const flat = new Float32Array(32);
-    let count = 0, paletteAt = -Infinity, lastDark = null, lastPalKey = null;
+    let count = 0, paletteAt = -Infinity, lastDark = null, lastPalKey = null, lastMode = null;
 
     const scheduleNext = () => {
       if (!isVisible() || !(st.active || st.fade > 0.001)) return;
@@ -1790,7 +1848,9 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       st.lastTs = now;
       if (st.active) st.fade = Math.min(1, st.fade + dt / 0.32);
       else st.fade = Math.max(0, st.fade - dt / 0.55);
-      st.phase = (st.phase + (dt * st.speedScale) / 2.8) % 1;
+      const isAwaitingMode = st.mode === "awaiting";
+      const cycleSec = isAwaitingMode ? 2.6 : 2.8;
+      st.phase = (st.phase + (dt * (isAwaitingMode ? 1 : st.speedScale)) / cycleSec) % 1;
       const glState = st.glState;
       const curBox = st.box;
       if (!glState || !curBox || st.glCanvas !== canvas) return;
@@ -1821,8 +1881,8 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
         return;
       }
       const isDark = mptIsDarkMode();
-      if (!count || lastDark !== isDark || lastPalKey !== st.paletteKey || (st.paletteKey === "accent" && now - paletteAt >= 500)) {
-        const colors = mptResolveBeamRgba(st.paletteKey);
+      if (!count || lastDark !== isDark || lastPalKey !== st.paletteKey || lastMode !== st.mode || (st.paletteKey === "accent" && st.mode !== "awaiting" && now - paletteAt >= 500)) {
+        const colors = mptResolveBeamRgba(st.paletteKey, st.mode);
         count = Math.min(8, colors.length);
         for (let i = 0; i < count; i++) {
           flat.set(colors[i], i * 4);
@@ -1830,6 +1890,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
         }
         lastDark = isDark;
         lastPalKey = st.paletteKey;
+        lastMode = st.mode;
         paletteAt = now;
       }
       const easedFade = st.fade * st.fade * (3 - 2 * st.fade);
@@ -1845,6 +1906,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       gl.uniform1f(loc.intensity, isDark ? 0.96 : 0.90);
       gl.uniform1f(loc.fade, easedFade);
       gl.uniform1f(loc.dark, isDark ? 1.0 : 0.0);
+      if (loc.breathe) gl.uniform1f(loc.breathe, isAwaitingMode ? 1.0 : 0.0);
       gl.uniform4fv(loc.colors, flat);
       gl.uniform1i(loc.count, count);
       gl.clearColor(0, 0, 0, 0);
@@ -1879,7 +1941,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       win?.removeEventListener?.("focus", wake);
       win?.removeEventListener?.("blur", wake);
     };
-  }, [box, everActive, fallback, active, paletteKey, speedScale, hostEl]);
+  }, [box, everActive, fallback, active, effMode, paletteKey, speedScale, hostEl]);
 
   React.useEffect(() => () => {
     const cur = animRef.current;
@@ -1904,14 +1966,16 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       className: "mpt-beam-canvas",
       "data-testid": "mirasim-composer-working-beam",
       "data-beam-engine": "webgl",
+      "data-beam-mode": effMode,
       "data-beam-active": active ? "true" : "false",
       "aria-hidden": "true",
       style: posStyle,
     });
   } else {
     if (!active) return null;
+    const isAwaitSvg = effMode === "awaiting";
     const pal = MIRASIM_POWERTOOLS_PALETTES[paletteKey] || MIRASIM_POWERTOOLS_PALETTES.gemini;
-    const stops = pal.stops || MIRASIM_POWERTOOLS_PALETTES.gemini.stops;
+    const stops = isAwaitSvg ? ["#F59E0B", "#FBBF24", "#F97316", "#F59E0B"] : (pal.stops || MIRASIM_POWERTOOLS_PALETTES.gemini.stops);
     const durSec = (2.8 / speedScale).toFixed(2) + "s";
     const vw = box.w + pad * 2;
     const vh = box.h + pad * 2;
@@ -1919,6 +1983,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       className: "mpt-beam-svg",
       "data-testid": "mirasim-composer-working-beam",
       "data-beam-engine": "svg",
+      "data-beam-mode": effMode,
       "data-beam-active": "true",
       viewBox: `0 0 ${vw} ${vh}`,
       preserveAspectRatio: "none",
@@ -1937,23 +2002,23 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
           }),
         }),
         jsx.jsx("rect", {
-          className: "mpt-beam-stroke",
+          className: isAwaitSvg ? "mpt-beam-breathe" : "mpt-beam-stroke",
           x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
           pathLength: 100,
           stroke: `url(#mpt-bg-${gradId})`,
           strokeWidth: 5.5,
           strokeLinecap: "round",
-          strokeDasharray: "38 62",
+          strokeDasharray: isAwaitSvg ? undefined : "38 62",
           style: { opacity: 0.44, filter: "blur(4px)" },
         }),
         jsx.jsx("rect", {
-          className: "mpt-beam-stroke",
+          className: isAwaitSvg ? "mpt-beam-breathe" : "mpt-beam-stroke",
           x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
           pathLength: 100,
           stroke: `url(#mpt-bg-${gradId})`,
           strokeWidth: 2.1,
           strokeLinecap: "round",
-          strokeDasharray: "38 62",
+          strokeDasharray: isAwaitSvg ? undefined : "38 62",
         }),
       ],
     });
@@ -2232,6 +2297,7 @@ function MirasimPowertoolsModalV1({ client }) {
   const [newPriceOut, setNewPriceOut] = React.useState("");
   const [newPriceCache, setNewPriceCache] = React.useState("");
   const [saveNotice, setSaveNotice] = React.useState("");
+  const [previewMode, setPreviewMode] = React.useState("running");
   const previewBoxRef = React.useRef(null);
 
   React.useEffect(() => MirasimPowertoolsBusV1.subscribe(s => setBusState({ ...s })), []);
@@ -3255,7 +3321,7 @@ function MirasimPowertoolsModalV1({ client }) {
                 saveNotice && jsx.jsx("span", { style: { color: "var(--mpt-ok)", fontSize: 12 }, children: saveNotice }),
               ],
             }),
-            /* Live WebGL Beam Preview */
+            /* Live WebGL Beam Preview (running comet vs awaiting amber breathing) */
             jsx.jsx("div", {
               style: { padding: "4px 16px 14px" },
               children: jsx.jsxs("div", {
@@ -3264,20 +3330,42 @@ function MirasimPowertoolsModalV1({ client }) {
                 children: [
                   jsx.jsx(MirasimPowertoolsBeamV1, {
                     composerRef: previewBoxRef,
-                    active: !!wb.enabled,
+                    active: !!wb.enabled && (previewMode === "running" || wb.awaitingGlow !== false),
+                    mode: previewMode,
                     paletteKey: wb.palette,
                     speed: wb.speed,
                     portal: false,
                   }),
                   jsx.jsxs("div", {
                     children: [
-                      jsx.jsx("div", { style: { fontSize: 13, fontWeight: 500 }, children: "实时光束预览（WebGL SDF 完整贴合边框）" }),
-                      jsx.jsx("div", { className: "mpt-muted", children: wb.enabled ? `当前配色：${(MIRASIM_POWERTOOLS_PALETTES[wb.palette] || MIRASIM_POWERTOOLS_PALETTES.gemini).label} · 速度 ${wb.speed}%` : "已关闭输入框流光边框" }),
+                      jsx.jsx("div", { style: { fontSize: 13, fontWeight: 500 }, children: previewMode === "awaiting" ? "等待回复呼吸预览（琥珀金全边框呼吸提醒）" : "运行流光预览（发送即刻秒亮，贴合外边框）" }),
+                      jsx.jsx("div", {
+                        className: "mpt-muted",
+                        children: !wb.enabled
+                          ? "已关闭输入框流光边框"
+                          : previewMode === "awaiting"
+                            ? (wb.awaitingGlow !== false ? "检测到提问 / 权限确认时自动切换为琥珀金柔和呼吸" : "已设为等待回复时自动熄灭光束")
+                            : `当前配色：${(MIRASIM_POWERTOOLS_PALETTES[wb.palette] || MIRASIM_POWERTOOLS_PALETTES.gemini).label} · 速度 ${wb.speed}%`,
+                      }),
                     ],
                   }),
-                  jsx.jsxs("span", {
-                    style: { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--mpt-ok)", fontSize: 12.5, fontWeight: 500, fontVariantNumeric: "tabular-nums" },
-                    children: [jsx.jsx("span", { className: "mpt-live-dot" }), jsx.jsx(MptIconGauge, { size: 14 }), "225.2 tok/s"],
+                  jsx.jsxs("div", {
+                    style: { display: "inline-flex", alignItems: "center", gap: 10 },
+                    children: [
+                      jsx.jsxs("div", {
+                        className: "mpt-seg",
+                        children: [
+                          jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": previewMode === "running" ? "true" : "false", onClick: () => setPreviewMode("running"), children: "运行流光" }),
+                          jsx.jsx("button", { type: "button", className: "mpt-seg-btn", "aria-pressed": previewMode === "awaiting" ? "true" : "false", onClick: () => setPreviewMode("awaiting"), children: "等待回复" }),
+                        ],
+                      }),
+                      previewMode === "awaiting"
+                        ? jsx.jsxs("span", { className: "mpt-awaiting-badge", children: [jsx.jsx("span", { className: "mpt-awaiting-dot" }), "等待回复"] })
+                        : jsx.jsxs("span", {
+                          style: { display: "inline-flex", alignItems: "center", gap: 6, color: "var(--mpt-ok)", fontSize: 12.5, fontWeight: 500, fontVariantNumeric: "tabular-nums" },
+                          children: [jsx.jsx("span", { className: "mpt-live-dot" }), jsx.jsx(MptIconGauge, { size: 14 }), "225.2 tok/s"],
+                        }),
+                    ],
                   }),
                 ],
               }),
@@ -3285,8 +3373,15 @@ function MirasimPowertoolsModalV1({ client }) {
             jsx.jsxs("div", {
               className: "mpt-setting-row",
               children: [
-                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "输入框运行流光边框（Working Beam）" }), jsx.jsx("div", { className: "mpt-muted", children: "对话运行期间沿输入框圆角边框流畅环绕发光，完美贴合边界" })] }),
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "输入框运行流光边框（Working Beam）" }), jsx.jsx("div", { className: "mpt-muted", children: "发送瞬间零延迟亮起，模型推理、工具调用与后台子代理运行期间持续环绕发光" })] }),
                 jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(!!wb.enabled), onClick: () => applySetting({ workingBeam: { enabled: !wb.enabled } }) }),
+              ],
+            }),
+            jsx.jsxs("div", {
+              className: "mpt-setting-row",
+              children: [
+                jsx.jsxs("div", { children: [jsx.jsx("div", { style: { fontWeight: 500, fontSize: 13 }, children: "等待回复琥珀呼吸提醒（Awaiting）" }), jsx.jsx("div", { className: "mpt-muted", children: "开启：Agent 等待你回答问题或确认审批时切为琥珀金全边框呼吸；关闭：等待回复时暂停熄灭光束" })] }),
+                jsx.jsx("button", { type: "button", className: "mpt-switch", "data-on": String(wb.awaitingGlow !== false), onClick: () => applySetting({ workingBeam: { awaitingGlow: wb.awaitingGlow === false } }) }),
               ],
             }),
             jsx.jsxs("div", {
@@ -3445,7 +3540,7 @@ function MirasimPowertoolsModalV1({ client }) {
 }
 
 /* Composer Inline Widget + Clickable Session Stats Popover (Screenshots 1 & 2) */
-function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gauge }) {
+function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sending, gauge }) {
   const React = __REACT__;
   const jsx = __JSX__;
   let host = null;
@@ -3457,6 +3552,7 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
 
   const [busState, setBusState] = React.useState(() => ({ ...MirasimPowertoolsBusV1.state }));
   const [live, setLive] = React.useState(null);
+  const [domAwaiting, setDomAwaiting] = React.useState(false);
   const [popOpen, setPopOpen] = React.useState(false);
   const [popPos, setPopPos] = React.useState(null);
   const [moreOpen, setMoreOpen] = React.useState(false);
@@ -3469,6 +3565,23 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
     return () => { unsub(); unreg(); };
   }, [client, ownerId]);
 
+  // 0ms split-pane-scoped awaiting detector watching Mirasim's native [data-state="awaiting"] badge inside [data-tile-key]
+  React.useEffect(() => {
+    const el = composerRef?.current;
+    const scope = el?.closest?.("[data-tile-key]") || null;
+    if (!scope || typeof MutationObserver !== "function") { setDomAwaiting(false); return; }
+    const check = () => {
+      try {
+        const hit = Boolean(scope.querySelector?.('[data-state="awaiting"]'));
+        setDomAwaiting(prev => (prev === hit ? prev : hit));
+      } catch {}
+    };
+    check();
+    const mo = new MutationObserver(check);
+    try { mo.observe(scope, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-state"] }); } catch {}
+    return () => { try { mo.disconnect(); } catch {} };
+  }, [composerRef, sessionKey, busy]);
+
   React.useEffect(() => {
     if (!client || !sessionKey) { setLive(null); return; }
     let cancelled = false;
@@ -3478,9 +3591,9 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
         .catch(() => {});
     };
     poll();
-    const iv = setInterval(poll, busy ? 2500 : 12000);
+    const iv = setInterval(poll, (busy || sending) ? 2000 : 10000);
     return () => { cancelled = true; clearInterval(iv); };
-  }, [client, sessionKey, agent, busy]);
+  }, [client, sessionKey, agent, busy, sending]);
 
   // Reposition & click-outside / Esc close for interactive Session Stats Popover
   React.useEffect(() => {
@@ -3513,13 +3626,18 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
   }, [popOpen]);
 
   const settings = busState.settings;
+  const isAwaiting = Boolean(domAwaiting || live?.awaiting);
+  const isWorking = Boolean(busy || sending);
+  const awaitingGlowOn = settings?.workingBeam?.awaitingGlow !== false;
+  const beamMode = isAwaiting ? "awaiting" : "running";
+  const beamActive = Boolean(settings?.workingBeam?.enabled) && (isAwaiting ? awaitingGlowOn : isWorking);
   const pct = gauge?.pct != null ? Math.max(0, Math.min(100, Number(gauge.pct)))
     : live?.context?.percent != null ? Math.max(0, Math.min(100, Number(live.context.percent)))
     : null;
   const ringR = 5.2, ringC = 2 * Math.PI * ringR;
   const ringColor = pct != null ? (pct >= 85 ? "var(--th-err, #b93636)" : pct >= 65 ? "var(--th-warn, #a88300)" : "var(--th-fg-3, #64748b)") : "currentColor";
   const tpsVal = live?.tps ?? live?.avgTps ?? null;
-  const tpsText = tpsVal != null ? `${Number(tpsVal).toFixed(1)} tok/s` : (busy ? "生成中…" : "— tok/s");
+  const tpsText = tpsVal != null ? `${Number(tpsVal).toFixed(1)} tok/s` : isAwaiting ? "— tok/s" : (sending && !busy ? "等待响应…" : isWorking ? "生成中…" : "— tok/s");
   const tpsColor = mptSpeedColor(tpsVal, settings?.composerTps?.tone);
   const currency = settings?.currency || "USD";
   const fxRate = settings?.fxRateCny || 7.25;
@@ -3598,13 +3716,23 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
 
   return jsx.jsxs("div", {
     className: "mpt-composer-group",
-    "data-mirasim-powertools": "v3",
+    "data-mirasim-powertools": "v5",
     children: [
       jsx.jsx(MirasimPowertoolsBeamV1, {
         composerRef,
-        active: !!busy && !!settings?.workingBeam?.enabled,
+        active: beamActive,
+        mode: beamMode,
         paletteKey: settings?.workingBeam?.palette || "gemini",
         speed: settings?.workingBeam?.speed || 100,
+      }),
+      isAwaiting && jsx.jsxs("span", {
+        className: "mpt-awaiting-badge",
+        "data-testid": "mirasim-powertools-awaiting",
+        title: "Agent 正在等待你的回复或审批确认",
+        children: [
+          jsx.jsx("span", { className: "mpt-awaiting-dot" }),
+          "等待回复",
+        ],
       }),
       settings?.composerContextRing?.enabled && pct != null && jsx.jsxs("button", {
         type: "button",
@@ -3638,7 +3766,7 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gau
         onClick: () => setPopOpen(v => !v),
         title: "点击展开会话统计与吞吐趋势",
         children: [
-          busy && jsx.jsx("span", { className: "mpt-live-dot" }),
+          isWorking && !isAwaiting && jsx.jsx("span", { className: "mpt-live-dot" }),
           jsx.jsx(MptIconGauge, { size: 14 }),
           jsx.jsx("span", { children: tpsText }),
         ],

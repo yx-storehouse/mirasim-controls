@@ -71,7 +71,7 @@ var __mirasimPowertoolsRpc = (() => {
 
   const SETTINGS_FILE = path.join(os.homedir(), ".mirasim-extras", "powertools-settings.json");
   const DEFAULT_SETTINGS = {
-    workingBeam: { enabled: true, palette: "gemini", speed: 100 },
+    workingBeam: { enabled: true, palette: "gemini", speed: 100, awaitingGlow: true },
     composerTps: { enabled: true, tone: "semantic" },
     composerContextRing: { enabled: true },
     currency: "USD",
@@ -190,6 +190,7 @@ var __mirasimPowertoolsRpc = (() => {
         enabled: wb.enabled !== false,
         palette: palettes.has(rawPal) ? rawPal : "gemini",
         speed: Number.isFinite(speed) ? Math.min(200, Math.max(40, Math.round(speed))) : 100,
+        awaitingGlow: wb.awaitingGlow !== false,
       },
       composerTps: {
         enabled: ct.enabled !== false,
@@ -1262,7 +1263,24 @@ var __mirasimPowertoolsRpc = (() => {
     let events = [];
     let latestContext = null;
     let inFlight = null;
+    let awaiting = false;
+    let livePhase = null;
+    let interactionCount = 0;
     let turns = null, stepCount = null, toolCalls = null, toolTimeMs = null, projectName = null;
+
+    try {
+      const snapWrap = server?.["host"]?.["snapByKey"]?.get?.(sessionKey);
+      const snap = snapWrap?.["snap"] || snapWrap || null;
+      if (snap && typeof snap === "object") {
+        if (typeof snap.phase === "string") livePhase = snap.phase;
+        if (Array.isArray(snap.interactions)) interactionCount = snap.interactions.length;
+        if (interactionCount > 0 || livePhase === "awaiting") awaiting = true;
+      }
+      if (!awaiting && server?.["host"]?.["codexQuestions"]?.has?.(sessionKey)) {
+        awaiting = true;
+        if (interactionCount === 0) interactionCount = 1;
+      }
+    } catch {}
 
     try {
       const liveCalls = server?.["host"]?.["inFlightModelCalls"]?.() || [];
@@ -1386,6 +1404,9 @@ var __mirasimPowertoolsRpc = (() => {
         percent: latestContext.maxTokens > 0 ? Number((latestContext.usedTokens * 100 / latestContext.maxTokens).toFixed(1)) : null,
       } : null,
       inFlight,
+      awaiting,
+      phase: livePhase,
+      interactionCount,
       currency: settings.currency,
       fxRateCny: settings.fxRateCny,
     };

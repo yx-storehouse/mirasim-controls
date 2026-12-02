@@ -43,6 +43,8 @@ function detectPowertoolsFrontend(source) {
     regex(String.raw`busy:(?<busy>@ID),backgroundBusy:!!(?<bgBusy>@ID),scheduleArmed:@ID,sendReady:`),
     'Composer busy state anchor'
   );
+  const busyTail = source.slice(busyMatch.index, Math.min(source.length, busyMatch.index + 320));
+  const workMatch = busyTail.match(regex(String.raw`working:(?<submitting>@ID)\|\|(?<sending>@ID)\|\|@ID`, ''));
   const barMatch = only(
     source,
     regex(String.raw`sessionKey:(?<sessionKey>@ID)\?\?null\}\),@ID\.jsx\("div",\{className:"ml-auto flex shrink-0",children:@ID\.jsx\(@ID,\{gauge:(?<gauge>@ID),t:@ID,form:"bar"\}\)\}\)`),
@@ -80,6 +82,8 @@ function detectPowertoolsFrontend(source) {
       agentVar: rootMatch.groups.agent,
       busyVar: busyMatch.groups.busy,
       bgBusyVar: busyMatch.groups.bgBusy,
+      submittingVar: workMatch?.groups?.submitting || null,
+      sendingVar: workMatch?.groups?.sending || null,
       sessionKeyVar: barMatch.groups.sessionKey,
       gaugeVar: barMatch.groups.gauge,
       spacerIndex: spacerAbsIndex,
@@ -118,7 +122,10 @@ function patchPowertoolsFrontend(source, { symbols, routeFunction, template } = 
   const m = detected.metadata;
   const uiSource = renderPowertoolsUi(symbols, m.portalObj, template);
   const jsx = symbols.JSX;
-  const mountCall = `${jsx}.jsx(MirasimPowertoolsComposerV1,{composerRef:${m.composerRef},sessionKey:${m.sessionKeyVar}??null,agent:${m.agentVar},busy:!!(${m.busyVar}||${m.bgBusyVar}),gauge:${m.gaugeVar}}),`;
+  const sendingExpr = m.submittingVar && m.sendingVar
+    ? `!!(${m.submittingVar}||${m.sendingVar})`
+    : (m.sendingVar ? `!!${m.sendingVar}` : '!1');
+  const mountCall = `${jsx}.jsx(MirasimPowertoolsComposerV1,{composerRef:${m.composerRef},sessionKey:${m.sessionKeyVar}??null,agent:${m.agentVar},busy:!!(${m.busyVar}||${m.bgBusyVar}),sending:${sendingExpr},gauge:${m.gaugeVar}}),`;
 
   const routeAnchor = `function ${routeFunction}(`;
   const routeIdx = source.indexOf(routeAnchor);
