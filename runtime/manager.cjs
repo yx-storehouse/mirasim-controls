@@ -4,8 +4,8 @@ const path = require('node:path');
 const os = require('node:os');
 const cacheModule = require('./cache-manager.cjs');
 const { createBundledManager } = require('./bundled-manager.cjs');
-const KIT_VERSION = '4.6.0';
-const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost'];
+const KIT_VERSION = '4.7.0';
+const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui'];
 
 function compareVersion(a, b) {
   const aa = a.split('-'), bb = b.split('-');

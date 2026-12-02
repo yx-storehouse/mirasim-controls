@@ -4,6 +4,7 @@ const path = require('node:path');
 const compat = require('./compat.cjs');
 const controls = require('./claude-controls-frontend.cjs');
 const unified = require('./ultracode-frontend.cjs');
+const powertoolsUi = require('./powertools-frontend.cjs');
 
 const ID = '[$A-Z_a-z][$\\w]*';
 const TRUSTED = {
@@ -48,7 +49,7 @@ const TRUSTED = {
     '1ec9a1fff1a5489959cf2ec042ec5eda632c6d846b280208d66e686117a704e3',
   ],
 };
-const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:'];
+const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:', 'mirasim-powertools:'];
 function fail(code, message, details) { throw new compat.CompatibilityError(code, message, details); }
 function escape(value) { return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
 function regex(pattern) { return new RegExp(pattern.replaceAll('@ID', ID), 'g'); }
@@ -238,7 +239,11 @@ function detectFrontendAssets(assets) {
     budgetReplacement: budget ? budget[0].replace(`budget:${route.groups.tail}?${budget.groups.base}-${budget.groups.cost}:${budget.groups.base}`, `budget:Math.max(8,(${route.groups.tail}?${budget.groups.base}-${budget.groups.cost}:${budget.groups.base})-(${route.groups.agent}==="codex"?9:0))`) : null,
     compactAgent: route.groups.agent,
     controlFunction: 'MirasimSpeedPickerV1', speedFunction: 'MirasimCodexSpeedPickerV3', ultracodeFunction: 'MirasimUltracodeToggleV1', fastFunction: 'MirasimClaudeFastToggleV4', queueFunction: 'MirasimClaudeSettingsRequestV4', claudeControlsFunction: 'MirasimClaudeControlsV4',
+    powertools: null,
   };
+  const ptDet = powertoolsUi.detectPowertoolsFrontend(input);
+  metadata.powertools = ptDet.metadata;
+  evidence.push(...ptDet.evidence);
   return { compatible: true, mode: 'split', paths: [inputPath, catalogPath], metadata, evidence };
 }
 
@@ -284,8 +289,10 @@ function patchFrontendAssets(assets, options = {}) {
   const routeBefore = compat.extractFunction(input, m.routeFunction);
   const routeAfter = m.routeMode === 'measured' ? routeBefore : replaceOnce(routeBefore, 'className:"flex w-full items-stretch overflow-hidden text-fg-3",children:[', `className:"flex w-full items-stretch overflow-hidden text-fg-3",style:${m.compactAgent}==="claude"?{flexWrap:"wrap",rowGap:4}:void 0,children:[`, 'Split compact second control row');
   input = replaceOnce(input, routeBefore, routeAfter, 'Keep split compact Claude rows separate');
+  const ptPatched = powertoolsUi.patchPowertoolsFrontend(input, { symbols: m.symbols, routeFunction: m.routeFunction, template: options.powertoolsTemplate });
+  input = ptPatched.source;
   const owner = replaceOnce(assets.get(m.catalogPath), m.catalogAnchor, m.catalogReplacement, 'Preserve all control fields in shared catalog owner');
-  return { mode: 'split', paths: detected.paths, files: new Map([[m.inputPath, input], [m.catalogPath, owner]]), metadata: m, evidence: detected.evidence, changes: ['Patch verified split input module using existing named imports', 'Retain control fields in the separate catalog module', 'Preserve independent Fast/Ultracode controls and Codex speed behavior'] };
+  return { mode: 'split', paths: detected.paths, files: new Map([[m.inputPath, input], [m.catalogPath, owner]]), metadata: m, evidence: detected.evidence, changes: ['Patch verified split input module using existing named imports', 'Retain control fields in the separate catalog module', 'Preserve independent Fast/Ultracode controls and Codex speed behavior', ...ptPatched.changes] };
 }
 
 module.exports = { detectFrontendAssets, patchFrontendAssets };

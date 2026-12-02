@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "4.6.0",
+  "version": "4.7.0",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
@@ -12,11 +12,11 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "2bd0712d9c844c1bf08479909816423705f69d6c40fd19184c4068a5b3b1775b"
+      "sha256": "41061d7b2f3540a1521a49711b36e70c5b29d8920a63c8c886cc7c2b375949b3"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "39c02e4293a1f7da216a1e7cae6af89c20dbfd648026e2054d8ec047f28dc713"
+      "sha256": "22a2862681be38939282ed0ad350d3431ff68f4b1f085596491399e05e277afc"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -32,7 +32,7 @@
     },
     {
       "path": "runtime/combined-patch.cjs",
-      "sha256": "f93aef56c49251c0957cd7432e717589609c1c09d363fa205c05d3ec2a1a87a7"
+      "sha256": "dbd81a664cf9941cb226222f17b1e38a7f0a1e29a468f6aba38ce1a416d2ea4b"
     },
     {
       "path": "runtime/compat.cjs",
@@ -44,15 +44,27 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "82d23e6b1262deeb666159c7273cd01945d61fcab9186a00883e3fac637d0d27"
+      "sha256": "32cd85f662f5021544e6a7419945ec0d351aa461e185896a95ded2a7eb7b394b"
     },
     {
       "path": "runtime/main.cjs",
-      "sha256": "c65e740bff6980ea7ee24fc0ff608eca3bcd137fa81366482b7aa72197d596be"
+      "sha256": "34fd4a4759986846253add737846b71a27ba1397ca7f36e6e8de0b98e1b0e94a"
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "15e64cfce6f9a81343cc318d568298628662a410dedb4192d5bb46ed4e82c860"
+      "sha256": "653d8a7fb55928053927fe727b564f3d629e5f23e6add806a24603ff112dc4b9"
+    },
+    {
+      "path": "runtime/powertools-backend.cjs",
+      "sha256": "a145b6aa4448c3341b9d29db888c05c19190a32b919e65b3695d96e7d8bf204a"
+    },
+    {
+      "path": "runtime/powertools-frontend.cjs",
+      "sha256": "90005be19912e0ac82ddd8f7b10eba377f718e1ded3714d5bf49a526ac7c2ac9"
+    },
+    {
+      "path": "runtime/powertools-ui.template.js",
+      "sha256": "f540c7baa6fb012ca09b8dd73d49b513d843c8fa7106feae5815379941ee0078"
     },
     {
       "path": "runtime/run.ps1",

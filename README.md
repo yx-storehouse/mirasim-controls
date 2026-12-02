@@ -2,7 +2,7 @@
 
 固定使用同一套 BAT。每次运行先检查本仓库 `main` 分支，下载并校验最新补丁脚本，再安装或执行所选操作，无须为日常补丁更新重新下载压缩包。
 
-仓库：<https://github.com/yx-storehouse/mirasim-controls>，当前为私有仓库。补丁提供 Codex 速度选择、Claude Fast 开关、Claude Ultracode 开关，以及 Antigravity `/boost` 斜杠命令与多级子代理进度增强。
+仓库：<https://github.com/yx-storehouse/mirasim-controls>，当前为私有仓库。补丁提供 Codex 速度选择、Claude Fast 开关、Claude Ultracode 开关、Antigravity `/boost` 多级子代理增强，以及内置 **Mirasim Powertools**（文本框运行流光动效、输入栏实时 `tok/s` 速度与上下文环、`agy-powertools` 同款多智能体用量看板）。
 
 ## 一次准备，以后直接双击
 
@@ -52,8 +52,9 @@
 - **Claude Fast**：明确开启或关闭 Fast；未显式选择前保持原生设置继承。
 - **Claude Ultracode**：独立启用原生 Ultracode 编排行为，同时保留所选推理强度；关闭开关不强制抹除其他原生来源的模式设置。
 - **Antigravity `/boost` 与多级子代理增强（4.6.0 新增）**：补全 `/boost`、`/goal`、`/plan`、`/grill-me`、`/teamwork`、`/schedule`、`/browser`、`/learn` 快捷提示与实时 ACP `available_commands_update` 合并；递归追踪 L1 -> L2/L3 嵌套子代理卡片并修复 L1 等待子代理或后台任务时提前误标 `done` 及 10 分钟静默超时问题；支持展开查看 Antigravity 子代理的完整 Brief、轨迹与完整报告。[4.6.0 Antigravity `/boost` 说明](docs/antigravity-boost-4.6.0.md)
+- **Mirasim Powertools 遥测与用量看板（4.7.0 新增）**：内置免外挂的输入框运行流光边框动效（5 套配色 + 速度调节）、输入栏常驻圆形上下文进度环与实时 `tok/s` 速度胶囊（悬停查看峰值速度 / TTFT / 缓存命中率 / 会话费用），单击或按 `Alt+Shift+P` 打开完整用量看板（概览 KPI + 面积图、Token/请求/费用热力图、模型健康时间线、Token & 费用分布环形图、请求与错误事件、额度、可编辑单价与设置），自动合并 Mirasim 流量账本与 Antigravity 本地会话库。[4.7.0 Powertools 说明](docs/powertools-4.7.0.md)
 
-**Mirasim 0.0.854 / 0.0.856（ABI 255）当前使用补丁 4.6.0。** 已装过 4.5.5 的机器双击原来的 `01-安装或修复.bat` 会自动识别为可升级并从原件备份无损重装；完成 Mirasim 更新后，从托盘退出并运行即可。[0.0.854 / 0.0.856 基础适配说明](docs/compatibility-0.0.856.md) · [4.6.0 `/boost` 增强说明](docs/antigravity-boost-4.6.0.md)
+**Mirasim 0.0.854 / 0.0.856 / 0.0.857（ABI 255 / 257）当前使用补丁 4.7.0。** 已装过 4.6.0 / 4.5.x 的机器双击原来的 `01-安装或修复.bat` 会自动识别为可升级并从原件备份无损重装；完成 Mirasim 更新后，从托盘退出并运行即可。[4.7.0 Powertools 说明](docs/powertools-4.7.0.md) · [4.6.0 `/boost` 增强说明](docs/antigravity-boost-4.6.0.md) · [0.0.854 / 0.0.856 基础适配说明](docs/compatibility-0.0.856.md)
 
 此前已适配的版本包括 0.0.824（ABI 227）、0.0.827（ABI 231）、0.0.828（ABI 233）、0.0.830（ABI 234）、0.0.840（ABI 243）和 0.0.842（ABI 245）。[0.0.842](docs/compatibility-0.0.842.md) · [0.0.840 输入栏](docs/compatibility-0.0.840.md) · [0.0.830 中转设置](docs/compatibility-0.0.830.md) · [0.0.828 安装包](docs/compatibility-0.0.828.md) · [Claude Fast 认证修复](docs/claude-fast-auth-4.5.1.md) · [0.0.824](docs/compatibility-0.0.824.md) · [0.0.827](docs/compatibility-0.0.827.md)
 
@@ -69,7 +70,7 @@
 node scripts/update-runtime.cjs "C:\path\to\adapted-controls"
 ```
 
-导入仅接受明确登记的18个运行文件，保留运行时编码，并让兼容报告输出到固定缓存目录。真实应用原包、版本样本、账户资料与运行备份不属于发布文件。
+导入仅接受明确登记的21个运行文件，保留运行时编码，并让兼容报告输出到固定缓存目录。真实应用原包、版本样本、账户资料与运行备份不属于发布文件。
 
 发布前：
 

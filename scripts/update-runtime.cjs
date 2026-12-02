@@ -19,12 +19,15 @@ const RUNTIME_FILES = Object.freeze([
   'diagnostic-error.cjs',
   'claude-controls-backend.cjs',
   'antigravity-boost-backend.cjs',
+  'powertools-backend.cjs',
   'claude-controls-frontend.cjs',
+  'powertools-frontend.cjs',
   'ultracode-backend.cjs',
   'ultracode-frontend.cjs',
   'speed-picker.template.js',
   'ultracode-toggle.template.js',
   'claude-fast-toggle.template.js',
+  'powertools-ui.template.js',
 ]);
 
 const REPOSITORY_ROOT = path.resolve(__dirname, '..');
