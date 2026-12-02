@@ -44,7 +44,7 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "32cd85f662f5021544e6a7419945ec0d351aa461e185896a95ded2a7eb7b394b"
+      "sha256": "7cd136c12c9f4e2aa4c5042a9b3cecd85149901107dec164433299fca7e09837"
     },
     {
       "path": "runtime/main.cjs",

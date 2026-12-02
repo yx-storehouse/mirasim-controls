@@ -25,6 +25,8 @@ const TRUSTED = {
     '8abef7bf34f095c2388dde363ae5b291385e7d5827ba2da3a3825fa7fe974ffb',
     // 856 adds an animated hover-highlight tracker inside the listbox.
     'fd91b78231eccd0d13cc70d07e92ba1ca7c97c6a6e5dd97994774671aedef1bc',
+    // 859 adds optional `option.short` fallback before `option.label` in trigger text.
+    '490bad5c0b482942ce667f961e5ba4a898b0cf082b9b664602ad192f86b673f3',
   ],
   request: [
     '66d0ec3ae961168f24ef7d347baeb33c80007301593b096cbb099b23d72e4383',

@@ -34,7 +34,7 @@
 
 ## 2026-12-02 验证结果
 
-- **真实版本适配与语法校验**：`0.0.842`、`0.0.856`、`0.0.857` 原版前后端全部通过结构识别、补丁生成与 CommonJS / ESM 语法校验。
+- **真实版本适配与语法校验**：`0.0.842`、`0.0.856`、`0.0.857` 与最新正式版 **`0.0.859`** 原版前后端全部通过结构识别、补丁生成与 CommonJS / ESM 语法校验（已核对 `0.0.859` 前端 `select` 控件仅新增可选 `option.short` 短文案回落）。
 - **真实本地数据验证**：在真实本机 66 份 Antigravity 会话库上验证，冷扫 5,314 条调用耗时 557 ms，准确解析 `gemini-4-neon` / `gemini-4-hydrogen` / `gemini-4-argon` 等模型用量、缓存命中率、费用分布与当前会话 `sessionLive` 实时 TPS / 上下文占比。
 - **全组件渲染验证**：`MirasimPowertoolsComposerV1`、`MirasimPowertoolsBeamV1` 与 `MirasimPowertoolsDashboardModalV1` 全部 6 个标签页（`overview` / `requests` / `errors` / `quota` / `pricing` / `settings`）使用真实数据完成渲染树遍历，无报错。
 - **隔离安装、升级与恢复**：在隔离环境完成 `0.0.857` 安装版与 `0.0.856` 缓存版全新安装、重复安装幂等跳过、`4.6.0 -> 4.7.0` 升级、原生 `Mirasim.exe`（`ELECTRON_RUN_AS_NODE=1`）读取修补后 `app.asar` 及 SHA-256 逐字节原样恢复。
