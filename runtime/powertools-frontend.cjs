@@ -94,13 +94,16 @@ function renderPowertoolsUi(symbols, portalObj, template = readTemplate()) {
   }
   let out = template;
   const bindings = {
-    REACT: symbols.REACT,
-    JSX: symbols.JSX,
-    HOST: symbols.HOST,
-    REQUEST: symbols.REQUEST,
+    REACT: symbols?.REACT,
+    JSX: symbols?.JSX,
+    CONTEXT: symbols?.CONTEXT,
+    REQUEST: symbols?.REQUEST,
     PORTAL: portalObj || 'null',
   };
   for (const [k, v] of Object.entries(bindings)) {
+    if (typeof v !== 'string' || !v || v === 'undefined') {
+      fail('invalid-template', `Powertools UI template binding ${k} is missing or invalid`);
+    }
     out = out.replaceAll(`__${k}__`, v);
   }
   if (/__[A-Z]+__/.test(out)) {

@@ -1541,7 +1541,11 @@ let MirasimPowertoolsModalOwnerId = 0;
 function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, gauge }) {
   const React = __REACT__;
   const jsx = __JSX__;
-  const { client } = __HOST__();
+  let client = null;
+  try {
+    const host = __CONTEXT__();
+    client = host?.session?.client ?? null;
+  } catch {}
   const [busTick, setBusTick] = React.useState(0);
   const [live, setLive] = React.useState(null);
   const [hoverPos, setHoverPos] = React.useState(null);

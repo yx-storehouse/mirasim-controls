@@ -215,13 +215,22 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.equal(det.metadata.portalObj, 'ys');
 
   const patched = ptFrontend.patchPowertoolsFrontend(src, {
-    symbols: { REACT: 'd', JSX: 't', HOST: 'Ue', REQUEST: 'at' },
+    symbols: { REACT: 'd', JSX: 't', CONTEXT: 'Ue', REQUEST: 'at' },
     routeFunction: 'Oke',
   });
   assert.ok(patched.source.includes('MirasimPowertoolsComposerV1'));
+  assert.ok(patched.source.includes('const host = Ue();'));
+  assert.ok(patched.source.includes('client = host?.session?.client ?? null;'));
+  assert.ok(!patched.source.includes('undefined('), 'rendered template must never emit undefined()');
   assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:o,gauge:Se'));
   assert.ok(patched.source.includes('ys.createPortal'));
   checkSyntax(patched.source, 'module');
+
+  // Missing CONTEXT binding must fail closed instead of emitting "undefined()"
+  assert.throws(
+    () => ptFrontend.patchPowertoolsFrontend(src, { symbols: { REACT: 'd', JSX: 't', REQUEST: 'at' }, routeFunction: 'Oke' }),
+    /binding CONTEXT is missing/
+  );
 
   // Re-detecting already patched source must fail closed
   assert.throws(() => ptFrontend.detectPowertoolsFrontend(patched.source), /already-patched|Existing powertools/);
