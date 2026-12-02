@@ -230,6 +230,7 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.equal(det.metadata.composerRef, 'vr');
   assert.equal(det.metadata.agentVar, 'p');
   assert.equal(det.metadata.busyVar, 'o');
+  assert.equal(det.metadata.bgBusyVar, 'i');
   assert.equal(det.metadata.sessionKeyVar, 'lt');
   assert.equal(det.metadata.gaugeVar, 'Se');
   assert.equal(det.metadata.portalObj, 'ys');
@@ -245,7 +246,9 @@ test('powertools frontend detection, patching, ESM syntax validation, and fail-c
   assert.ok(patched.source.includes('MirasimPowertoolsSessionSparkV1'));
   assert.ok(patched.source.includes('var(--surface-0'));
   assert.ok(!patched.source.includes('undefined('), 'rendered template must never emit undefined()');
-  assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:o,gauge:Se'));
+  assert.ok(patched.source.includes('composerRef:vr,sessionKey:lt??null,agent:p,busy:!!(o||i),gauge:Se'));
+  assert.ok(patched.source.includes('st.glCanvas !== canvas'), 'WebGL beam must rebind if canvas node changes');
+  assert.ok(patched.source.includes('if (!st.active && st.fade <= 0.001)'), 'WebGL beam must never abort RAF while active');
   assert.ok(patched.source.includes('ys.createPortal'));
   checkSyntax(patched.source, 'module');
 

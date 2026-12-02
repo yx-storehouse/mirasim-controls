@@ -40,7 +40,7 @@ function detectPowertoolsFrontend(source) {
   );
   const busyMatch = only(
     source,
-    regex(String.raw`busy:(?<busy>@ID),backgroundBusy:!!@ID,scheduleArmed:@ID,sendReady:`),
+    regex(String.raw`busy:(?<busy>@ID),backgroundBusy:!!(?<bgBusy>@ID),scheduleArmed:@ID,sendReady:`),
     'Composer busy state anchor'
   );
   const barMatch = only(
@@ -79,6 +79,7 @@ function detectPowertoolsFrontend(source) {
       composerRef: rootMatch.groups.composerRef,
       agentVar: rootMatch.groups.agent,
       busyVar: busyMatch.groups.busy,
+      bgBusyVar: busyMatch.groups.bgBusy,
       sessionKeyVar: barMatch.groups.sessionKey,
       gaugeVar: barMatch.groups.gauge,
       spacerIndex: spacerAbsIndex,
@@ -117,7 +118,7 @@ function patchPowertoolsFrontend(source, { symbols, routeFunction, template } = 
   const m = detected.metadata;
   const uiSource = renderPowertoolsUi(symbols, m.portalObj, template);
   const jsx = symbols.JSX;
-  const mountCall = `${jsx}.jsx(MirasimPowertoolsComposerV1,{composerRef:${m.composerRef},sessionKey:${m.sessionKeyVar}??null,agent:${m.agentVar},busy:${m.busyVar},gauge:${m.gaugeVar}}),`;
+  const mountCall = `${jsx}.jsx(MirasimPowertoolsComposerV1,{composerRef:${m.composerRef},sessionKey:${m.sessionKeyVar}??null,agent:${m.agentVar},busy:!!(${m.busyVar}||${m.bgBusyVar}),gauge:${m.gaugeVar}}),`;
 
   const routeAnchor = `function ${routeFunction}(`;
   const routeIdx = source.indexOf(routeAnchor);

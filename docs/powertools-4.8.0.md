@@ -1,7 +1,13 @@
 # Mirasim Powertools 4.8.0 — 原生主题视觉重构与 WebGL 流光边框
 
-版本：`4.8.0`（feature 标识：`powertools-ui-v3`）  
+版本：`4.8.1`（feature 标识：`powertools-ui-v4`）  
 兼容范围：Mirasim `0.0.842` / `0.0.854` / `0.0.856` / `0.0.857` / `0.0.859`（ABI 255 / 257 / 259）
+
+### 4.8.1 修复
+- **修复流光边框发一会儿后熄灭不再发光的 Bug**：
+  1. 淡出归零时不再卸载 `<canvas>`，并按 `glCanvas === canvas` 严格校验 WebGL 上下文归属，彻底解决多轮对话或 `busy` 抖动后 WebGL 仍绘制到已卸载旧画布导致屏幕永久空白的问题。
+  2. 补齐 `backgroundBusy` 联动（与 Mirasim 原生停止按钮一致：`busy || backgroundBusy`），子代理与后台任务运行期间流光保持常亮。
+  3. 修复 `active === true` 首帧 `dt === 0` 时误提前 `return` 导致动画循环终止的竞态，并启用 `preserveDrawingBuffer: true` 避免失焦降频期间 D3D11 交换链清屏闪烁。
 
 ## 核心升级
 

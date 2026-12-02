@@ -362,8 +362,8 @@ function mptResolveBeamRgba(paletteKey) {
 
 function mptInitBeamGl(canvas) {
   try {
-    const gl = canvas.getContext?.("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: false })
-      || canvas.getContext?.("experimental-webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false });
+    const gl = canvas.getContext?.("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: true })
+      || canvas.getContext?.("experimental-webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: true });
     if (!gl) return null;
     const compile = (type, src) => {
       const sh = gl.createShader(type);
@@ -1657,16 +1657,31 @@ function MptIconSearch({ size = 14 }) {
   });
 }
 
-/* Exact WebGL SDF Composer Working Beam (ported from agy-powertools, aligned to outer border-box!) */
+function mptReleaseBeamGl(st, loseCtx = false) {
+  if (!st || !st.glState) return;
+  try {
+    const { gl, buf, prog } = st.glState;
+    if (gl && !gl.isContextLost?.()) {
+      if (buf) gl.deleteBuffer(buf);
+      if (prog) gl.deleteProgram(prog);
+      if (loseCtx) gl.getExtension?.("WEBGL_lose_context")?.loseContext?.();
+    }
+  } catch {}
+  st.glState = null;
+  st.glCanvas = null;
+}
+
+/* Exact WebGL SDF Composer Working Beam (ported from agy-powertools, aligned to outer border-box, multi-turn resilient!) */
 function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, portal = true }) {
   const React = __REACT__;
   const jsx = __JSX__;
   const canvasRef = React.useRef(null);
   const [box, setBox] = React.useState(null);
   const [fallback, setFallback] = React.useState(false);
-  const [mounted, setMounted] = React.useState(Boolean(active));
+  const [everActive, setEverActive] = React.useState(Boolean(active));
   const gradId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const speedScale = Math.max(0.4, Math.min(2.0, (Number(speed) || 100) / 100));
+  const hostEl = composerRef?.current || null;
 
   const animRef = React.useRef({
     phase: 0.62,
@@ -1675,6 +1690,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     raf: 0,
     timer: 0,
     glState: null,
+    glCanvas: null,
     glFailed: false,
     active: false,
     box: null,
@@ -1683,12 +1699,12 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
   });
 
   React.useEffect(() => {
-    if (active) setMounted(true);
+    if (active) setEverActive(true);
   }, [active]);
 
   React.useEffect(() => {
     const el = composerRef?.current;
-    if (!el || (!active && !mounted)) { setBox(null); return; }
+    if (!el || (!active && !everActive)) return;
     const measure = () => {
       try {
         const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { width: 0, height: 0 };
@@ -1709,7 +1725,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
     try { ro?.observe(el); } catch {}
     return () => { try { ro?.disconnect(); } catch {} };
-  }, [composerRef, active, mounted]);
+  }, [composerRef, hostEl, active, everActive]);
 
   const pad = 6;
   const st = animRef.current;
@@ -1719,13 +1735,19 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
   st.speedScale = speedScale;
 
   React.useEffect(() => {
-    if (!box || !mounted || fallback) return;
+    if (!box || !everActive || fallback) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // Always verify WebGL context belongs to the current live canvas DOM node!
+    if (st.glState && (st.glCanvas !== canvas || st.glState.gl.isContextLost?.())) {
+      mptReleaseBeamGl(st, true);
+    }
     if (!st.glState && !st.glFailed) {
       const glState = mptInitBeamGl(canvas);
-      if (glState) st.glState = glState;
-      else {
+      if (glState) {
+        st.glState = glState;
+        st.glCanvas = canvas;
+      } else {
         st.glFailed = true;
         setFallback(true);
         return;
@@ -1763,17 +1785,18 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     const drawFrame = now => {
       st.raf = 0;
       if (!isVisible()) { st.lastTs = 0; return; }
-      const dt = st.lastTs ? Math.min(0.1, Math.max(0, (now - st.lastTs) / 1000)) : 0.016;
+      const rawDt = st.lastTs ? (now - st.lastTs) / 1000 : 0.016;
+      const dt = Math.min(0.1, Math.max(0.001, rawDt));
       st.lastTs = now;
       if (st.active) st.fade = Math.min(1, st.fade + dt / 0.32);
       else st.fade = Math.max(0, st.fade - dt / 0.55);
       st.phase = (st.phase + (dt * st.speedScale) / 2.8) % 1;
       const glState = st.glState;
       const curBox = st.box;
-      if (!glState || !curBox) return;
+      if (!glState || !curBox || st.glCanvas !== canvas) return;
       const { gl, loc } = glState;
       if (gl.isContextLost?.()) {
-        st.glState = null;
+        mptReleaseBeamGl(st, false);
         st.glFailed = true;
         st.lastTs = 0;
         setFallback(true);
@@ -1789,11 +1812,12 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
         canvas.height = pxH;
         gl.viewport(0, 0, pxW, pxH);
       }
-      if (st.fade <= 0.001) {
+      // Only stop when BOTH inactive AND fully faded out; keep canvas mounted cleanly with zero CPU!
+      if (!st.active && st.fade <= 0.001) {
+        st.fade = 0;
         gl.clearColor(0, 0, 0, 0);
         gl.clear(gl.COLOR_BUFFER_BIT);
         st.lastTs = 0;
-        if (!st.active) setMounted(false);
         return;
       }
       const isDark = mptIsDarkMode();
@@ -1838,7 +1862,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     const onContextLost = e => {
       e?.preventDefault?.();
       pause();
-      st.glState = null;
+      mptReleaseBeamGl(st, false);
       st.glFailed = true;
       setFallback(true);
     };
@@ -1855,22 +1879,16 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       win?.removeEventListener?.("focus", wake);
       win?.removeEventListener?.("blur", wake);
     };
-  }, [box, mounted, fallback, active, paletteKey, speedScale]);
+  }, [box, everActive, fallback, active, paletteKey, speedScale, hostEl]);
 
   React.useEffect(() => () => {
     const cur = animRef.current;
     if (cur.raf) { try { cancelAnimationFrame(cur.raf); } catch {} }
     if (cur.timer) clearTimeout(cur.timer);
-    if (cur.glState) {
-      try {
-        cur.glState.gl.deleteBuffer(cur.glState.buf);
-        cur.glState.gl.deleteProgram(cur.glState.prog);
-      } catch {}
-      cur.glState = null;
-    }
+    mptReleaseBeamGl(cur, true);
   }, []);
 
-  if (!mounted || !box || (portal && !composerRef?.current)) return null;
+  if (!everActive || !box || (portal && !hostEl)) return null;
 
   const posStyle = {
     top: `${-(pad + box.bt)}px`,
@@ -1886,6 +1904,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       className: "mpt-beam-canvas",
       "data-testid": "mirasim-composer-working-beam",
       "data-beam-engine": "webgl",
+      "data-beam-active": active ? "true" : "false",
       "aria-hidden": "true",
       style: posStyle,
     });
@@ -1900,6 +1919,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
       className: "mpt-beam-svg",
       "data-testid": "mirasim-composer-working-beam",
       "data-beam-engine": "svg",
+      "data-beam-active": "true",
       viewBox: `0 0 ${vw} ${vh}`,
       preserveAspectRatio: "none",
       fill: "none",
@@ -1939,7 +1959,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, paletteKey, speed, porta
     });
   }
 
-  return portal && __PORTAL__ ? __PORTAL__.createPortal(node, composerRef.current) : node;
+  return portal && __PORTAL__ ? __PORTAL__.createPortal(node, hostEl) : node;
 }
 
 /* Smooth Catmull-Rom Cubic Bezier Throughput Sparkline (for Session Stats Popover, Screenshots 1 & 2) */
