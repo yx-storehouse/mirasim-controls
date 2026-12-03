@@ -59,7 +59,7 @@ function detectPowertoolsFrontend(source) {
   const ctrlIdx = region.indexOf('"data-composer":"controls"');
   if (ctrlIdx < 0) fail('powertools-frontend-anchor', 'Composer controls bar anchor missing inside composer region');
   const controlsTail = region.slice(ctrlIdx);
-  const spacerMatches = [...controlsTail.matchAll(regex(String.raw`(?<spacer>@ID\.jsx\("div",\{className:"flex-1"\}\))`))];
+  const spacerMatches = [...controlsTail.matchAll(regex(String.raw`(?<spacer>(?:!@ID&&)?@ID\.jsx\("div",\{className:"flex-1"\}\))`))];
   if (spacerMatches.length !== 1) {
     fail('powertools-frontend-anchor', `Composer controls flex spacer: expected 1 match, found ${spacerMatches.length}`);
   }

@@ -6,7 +6,7 @@ const os = require('node:os');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { parseAsar, replaceAsar } = require('./asar.cjs');
-const KIT_VERSION = '4.8.3';
+const KIT_VERSION = '4.8.4';
 const FEATURES = ['codex-speed', 'claude-ultracode', 'claude-fast', 'claude-native-api-key-auth', 'antigravity-boost', 'powertools-ui-v6'];
 const sha = data => crypto.createHash('sha256').update(data).digest('hex');
 const asJson = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
@@ -33,6 +33,7 @@ function syntax(source, type) {
 // Read the documented Electron fuse wire. Never alter executable flags or
 // bypass native archive validation. A protected or unknown build is refused.
 function readArchiveFuse(executable) {
+  if (!fs.existsSync(executable)) fail('EXECUTABLE_NOT_FOUND', '未找到安装版主程序（Mira.exe / Mirasim.exe），拒绝修改 ASAR');
   const bytes = fs.readFileSync(executable), sentinel = Buffer.from('dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX');
   const at = bytes.indexOf(sentinel), start = at + sentinel.length;
   if (at < 0 || bytes.indexOf(sentinel, at + 1) >= 0 || bytes[start] !== 1 || bytes[start + 1] < 5 || start + 2 + bytes[start + 1] > bytes.length) {
@@ -41,6 +42,45 @@ function readArchiveFuse(executable) {
   const archiveValidation = bytes[start + 2 + 4];
   if (archiveValidation !== 0x30) fail('PROTECTED_ASAR', '此安装版启用了或无法确认原生 ASAR 完整性保护，需要单独适配；不会修改保护开关');
   return { embeddedAsarIntegrityValidation: false };
+}
+
+function compareSemver(a, b) {
+  const aa = String(a || '').split('-'), bb = String(b || '').split('-');
+  const an = aa[0].split('.').map(Number), bn = bb[0].split('.').map(Number);
+  for (let i = 0; i < 3; i++) if ((an[i] || 0) !== (bn[i] || 0)) return (an[i] || 0) - (bn[i] || 0);
+  if (!aa[1] && bb[1]) return 1;
+  if (aa[1] && !bb[1]) return -1;
+  return (aa[1] || '').localeCompare(bb[1] || '');
+}
+
+function readCandidateVersion(dir) {
+  try {
+    const pkg = JSON.parse(parseAsar(fs.readFileSync(path.join(dir, 'app.asar'))).readFile('package.json').toString('utf8'));
+    return /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(pkg.version || '') ? pkg.version : null;
+  } catch { return null; }
+}
+
+function selectBundledResources(candidates) {
+  const existing = candidates.filter(dir => fs.existsSync(path.join(dir, 'app.asar')) && fs.existsSync(path.join(dir, 'server-main.cjs')));
+  if (existing.length <= 1) return existing[0] || null;
+  let best = existing[0], bestVersion = readCandidateVersion(best);
+  for (const dir of existing.slice(1)) {
+    const version = readCandidateVersion(dir);
+    if (version && (!bestVersion || compareSemver(version, bestVersion) > 0)) {
+      best = dir;
+      bestVersion = version;
+    }
+  }
+  return best;
+}
+
+function resolveExecutable(resourceRoot) {
+  const appDir = path.dirname(resourceRoot);
+  for (const name of ['Mira.exe', 'Mirasim.exe']) {
+    const candidate = path.join(appDir, name);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return path.join(appDir, 'Mira.exe');
 }
 
 function createBundledManager(options = {}) {
@@ -52,10 +92,14 @@ function createBundledManager(options = {}) {
   const backupRoot = path.join(home, '.mirasim-extras', 'speed-picker', 'bundled');
   const candidates = options.resourcesDir ? [options.resourcesDir] : [
     path.join(home, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources'),
+    path.join(home, 'AppData', 'Local', 'Programs', 'Mira', 'resources'),
     path.join(home, 'AppData', 'Local', 'Programs', 'Mirasim', 'resources'),
-    ...(process.env.ProgramFiles ? [path.join(process.env.ProgramFiles, 'Mirasim', 'resources')] : []),
+    ...(process.env.ProgramFiles ? [
+      path.join(process.env.ProgramFiles, 'Mira', 'resources'),
+      path.join(process.env.ProgramFiles, 'Mirasim', 'resources'),
+    ] : []),
   ];
-  const resources = candidates.find(dir => fs.existsSync(path.join(dir, 'app.asar')) && fs.existsSync(path.join(dir, 'server-main.cjs')));
+  const resources = selectBundledResources(candidates);
   if (!resources) return null;
   const resourceRoot = fs.realpathSync(resources);
   function target(relative) {
@@ -149,7 +193,7 @@ function createBundledManager(options = {}) {
     const changedArchive = replaceAsar(original.get('app.asar'), replacements);
     const verified = parseAsar(changedArchive);
     for (const [name, bytes] of replacements) if (!verified.readFile(name).equals(bytes)) fail('ASAR_VERIFY_FAILED', 'ASAR 候选读取校验失败');
-    const fuse = fuseCheck(path.join(path.dirname(resourceRoot), 'Mirasim.exe'));
+    const fuse = fuseCheck(resolveExecutable(resourceRoot));
     const updated = new Map([['server-main.cjs', Buffer.from(backend.source)], ['app.asar', changedArchive]]);
     const buildId = sha([...original.values()].map(sha).join(':') + ':' + KIT_VERSION).slice(0, 24);
     return { original, inputs, updated, manifest: { ...meta, kind: 'bundled', kitVersion: KIT_VERSION, features: FEATURES,
@@ -162,7 +206,7 @@ function createBundledManager(options = {}) {
     const state = inspect();
     if (state.state === 'installed') return { version: state.version, kind: 'bundled', state: 'already-installed' };
     const p = plan(), { manifest } = p;
-    fuseCheck(path.join(path.dirname(resourceRoot), 'Mirasim.exe'));
+    fuseCheck(resolveExecutable(resourceRoot));
     const directory = path.join(backupRoot, manifest.version, 'builds', manifest.buildId);
     fs.mkdirSync(path.join(directory, 'original'), { recursive: true });
     inside(fs.realpathSync(backupRoot), fs.realpathSync(directory));
@@ -185,7 +229,7 @@ function createBundledManager(options = {}) {
       atomic(receiptFile, asJson({ ...manifest, state: 'installed', installedAt: new Date().toISOString() }));
     } catch (error) {
       for (const entry of completed.reverse()) if (sha(fs.readFileSync(target(entry.relative))) === entry.afterSha256) atomic(target(entry.relative), p.inputs.get(entry.relative));
-      if (['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) fail('BUNDLED_FILE_IN_USE', '安装文件被占用或不可写，已回滚本次写入；请完整退出 Mirasim 后重新运行 BAT');
+      if (['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) fail('BUNDLED_FILE_IN_USE', '安装文件被占用或不可写，已回滚本次写入；请完整退出 Mira / Mirasim 后重新运行 BAT');
       throw error;
     }
     return { version: manifest.version, kind: 'bundled', state: 'installed', reloadRequired: true };
@@ -222,4 +266,4 @@ function createBundledManager(options = {}) {
   return { metadata, inspect, plan, install, restore, status, diagnose, resources: resourceRoot, backupRoot };
 }
 
-module.exports = { createBundledManager, readArchiveFuse, KIT_VERSION, FEATURES };
+module.exports = { createBundledManager, readArchiveFuse, resolveExecutable, selectBundledResources, KIT_VERSION, FEATURES };

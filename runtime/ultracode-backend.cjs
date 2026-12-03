@@ -24,6 +24,9 @@ const TRUSTED = {
     'cbebcae1a6110cc1c60a5608a253fb107915a4dd6724ad73cfbcebbe05baa621',
     // 0.0.854+ forwards optional route hints and native Codex service-tier maps.
     '24ce296650d6ae5affc523bffcb087c246e772d264330930a667a41fa4c8612a',
+    // 0.0.863+ adds only CodeBuddy's optional modelsUnread flag; removing that
+    // branch yields the 0.0.854+ catalog fingerprint above verbatim.
+    '3f4c8fb5d38bacf494256eb7e4306e84d4a28c027b853d41d6b25fda0242133e',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [

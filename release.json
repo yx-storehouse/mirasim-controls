@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "4.8.3",
+  "version": "4.8.4",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
@@ -12,11 +12,11 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "2b08d87abf086e8ca1bf11f410b23573c14a36ecf74bdc69f448ab8e49ea095d"
+      "sha256": "d61dddf9152b6c2909c0ad3b73d974a963481db24b582f5f1acc9842780eaf21"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "5866eff67497656e5d8820124b67d6b0c4bef5b42708a9d0597cec6c3be806a2"
+      "sha256": "3c1964bf3d1e55c8ed0cd0ca76cca42becf5836f6ac03c1193294a5f20227be1"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -44,7 +44,7 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "7cd136c12c9f4e2aa4c5042a9b3cecd85149901107dec164433299fca7e09837"
+      "sha256": "68f38789de52dfd50f88cee97c3236e8b4609c637298ed4f88609c990a98cd87"
     },
     {
       "path": "runtime/main.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "2dabe877886687d82baf731905a2843bd51d07f37654d7f1cad526bfacb6b570"
+      "sha256": "488b8746b622c14a664e8c7fdb41f915267c38e3fca46baf279e9e73a5a885e3"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -60,7 +60,7 @@
     },
     {
       "path": "runtime/powertools-frontend.cjs",
-      "sha256": "05fc34c4f845eeb9486765617a53567440e599531c0efa138a17fa44b8b46870"
+      "sha256": "c5e9c26ed87361a7fa02bb77a9b29d870596dc084edfa81fff60db60b843864c"
     },
     {
       "path": "runtime/powertools-ui.template.js",
@@ -68,7 +68,7 @@
     },
     {
       "path": "runtime/run.ps1",
-      "sha256": "40b5e54ac15927a9d70a69d485314a80a936396d04c719447b6771fba41fcf39"
+      "sha256": "adff1bfb5575d7741c91ae4e1740add5f91ad63f7bbaebb37aa8d4cb5d433f6a"
     },
     {
       "path": "runtime/speed-picker.template.js",
@@ -76,7 +76,7 @@
     },
     {
       "path": "runtime/ultracode-backend.cjs",
-      "sha256": "f3ffbbca7ad9ad989fc0dac7c6d6c032261287fec493325fd507c7f6465dc2a3"
+      "sha256": "2fc1c94d3ef301661b9b0a1891959fdc3a49c14fd5660345c61d5bdee7b86906"
     },
     {
       "path": "runtime/ultracode-frontend.cjs",

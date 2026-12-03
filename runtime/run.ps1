@@ -137,10 +137,15 @@ function Find-LauncherRuntime {
     }
     $electronCandidates = New-Object 'System.Collections.Generic.List[string]'
     if ($env:LOCALAPPDATA) {
+        $electronCandidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\@mirasimdesktop\Mira.exe'))
+        $electronCandidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Mira\Mira.exe'))
         $electronCandidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\@mirasimdesktop\Mirasim.exe'))
         $electronCandidates.Add((Join-Path $env:LOCALAPPDATA 'Programs\Mirasim\Mirasim.exe'))
     }
-    if ($env:ProgramFiles) { $electronCandidates.Add((Join-Path $env:ProgramFiles 'Mirasim\Mirasim.exe')) }
+    if ($env:ProgramFiles) {
+        $electronCandidates.Add((Join-Path $env:ProgramFiles 'Mira\Mira.exe'))
+        $electronCandidates.Add((Join-Path $env:ProgramFiles 'Mirasim\Mirasim.exe'))
+    }
     foreach ($candidate in @($electronCandidates | Select-Object -Unique)) {
         $runtime = Test-LauncherRuntime -FilePath $candidate -WorkingDirectory $WorkingDirectory -ElectronMode
         if ($null -ne $runtime) { return $runtime }

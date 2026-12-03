@@ -16,6 +16,9 @@ const TRUSTED = {
     '598f87852f075af623e57b4acdc7d50dfe405a059d21efffd760a8977d4520be',
     // 854/856 receives speed metadata and uses ResizeObserver reprobe() for density.
     '20443c62285e1e83c09aed760940fbccf2313ecdb5bec776813cdf2b4fbf0bb1',
+    // 863/864 mounts the sheet route inline inside data-composer="controls"
+    // using `flex min-w-0 flex-1` instead of `flex w-full`.
+    'b0c87327f9eb2d9e3978be67dc315c45ba2c130e5b3b8098c8bce6fceeb0f59d',
   ],
   select: [
     '56dcded26668cd0f3c848dd939c4eb4fac036435781fa340b42037976c27ff57',
@@ -49,6 +52,8 @@ const TRUSTED = {
     'b277c157ff5c76544ac518a5761a54c826789f754d4e8552e2827d77d7fd873d',
     // 854/856 natively preserves serviceTiersByModel and serviceTier in catalogs.
     '1ec9a1fff1a5489959cf2ec042ec5eda632c6d846b280208d66e686117a704e3',
+    // 863/864 additionally preserves CodeBuddy's modelsUnread flag.
+    'f90e490283d20002b9232b343e1f469f5d50dfaf67a5e0fc4379e4b3f6735e36',
   ],
 };
 const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:', 'mirasim-powertools:'];
@@ -179,11 +184,14 @@ function detectFrontendAssets(assets) {
   const route = only(input, regex(String.raw`function (?<route>@ID)\(\{agent:(?<agent>@ID),agentLabel:@ID,model:(?<model>@ID),modelTitle:@ID,routeLeg:@ID,routeWord:@ID,routeProvider:@ID=!1,(?:subscription:@ID=!1,)?(?:credit:@ID=null,)?workspace:(?<workspace>@ID),checkout:@ID,efforts:@ID,effort:@ID,onEffort:(?<onEffort>@ID),stripAnchorRef:@ID,open:@ID,onOpen:@ID,disabled:(?<disabled>@ID),tail:(?<tail>@ID),(?:right:(?<right>@ID),rightKey:@ID,)?(?:speed:@ID,)?t:@ID\}\)`), 'Split compact route');
   const routeBody = trusted(input, route.groups.route, 'route', inputPath, evidence);
   const measuredRoute = route.groups.right !== undefined;
+  const inlineControlsRoute = measuredRoute && routeBody.includes('className:"flex min-w-0 flex-1 items-stretch overflow-hidden text-fg-3"');
   const compact = only(routeBody, regex(String.raw`children:\[@ID,@ID\]\}\)\),${escape(route.groups.tail)},${escape(measuredRoute ? route.groups.right : route.groups.workspace)}&&`), 'Split compact insertion');
   const budget = measuredRoute ? null : only(routeBody, regex(String.raw`(?<function>@ID)\(\{model:${escape(route.groups.model)},effort:@ID,budget:${escape(route.groups.tail)}\?(?<base>@ID)-(?<cost>@ID):\k<base>\}\)`), 'Split compact budget');
   // Keep Claude's second row outside the 840 measured route. Wrapping its flex
-  // children would change the native max-content density measurement.
-  const claudeRow = measuredRoute ? only(routeBody, regex(String.raw`\}\)\]\}\),(?<available>@ID)&&${escape(route.groups.onEffort)}&&${escape(ui.jsx)}\.jsx\(@ID,\{open:`), 'Measured route second-row insertion') : null;
+  // children would change the native max-content density measurement. For 864+
+  // where the route itself lives inside the horizontal `data-composer="controls"`
+  // row, place Claude's compact row right after that controls bar instead.
+  const claudeRow = measuredRoute && !inlineControlsRoute ? only(routeBody, regex(String.raw`\}\)\]\}\),(?<available>@ID)&&${escape(route.groups.onEffort)}&&${escape(ui.jsx)}\.jsx\(@ID,\{open:`), 'Measured route second-row insertion') : null;
   let routeMeasure = null, routeObserver = null, measureProp = '';
   if (measuredRoute) {
     const legacyMeasure = [...routeBody.matchAll(regex(String.raw`${escape(ui.react)}\.useLayoutEffect\(\(\)=>\{const (?<node>@ID)=(?<ref>@ID)\.current;\k<node>&&(?<measure>@ID)\(\k<node>\)\},\[`))];
@@ -211,6 +219,19 @@ function detectFrontendAssets(assets) {
   if (input[argsEnd] !== '{') fail('split-structure-mismatch', 'Unexpected split composer body');
   const end = balancedEnd(input, argsEnd, '{', '}');
   if (![invocation.index, desktop.index].every(at => at > argsEnd && at < end)) fail('split-structure-mismatch', 'Both layouts must belong to the same input composer');
+  let inlineControlsClaudeAnchor = null, inlineControlsClaudeReplacement = null;
+  if (inlineControlsRoute) {
+    const composerSlice = input.slice(argsEnd, end);
+    const controlsCall = only(composerSlice, regex(String.raw`${escape(ui.jsx)}\.jsxs\("div",\{(?:ref:@ID,)?"data-composer":"controls",`), 'Inline sheet route controls container');
+    const controlsStart = argsEnd + controlsCall.index;
+    const controlsOpenParen = input.indexOf('(', controlsStart);
+    const controlsEnd = balancedEnd(input, controlsOpenParen, '(', ')');
+    if (!(invocation.index > controlsStart && invocation.index < controlsEnd)) {
+      fail('split-structure-mismatch', 'Inline sheet route must belong to data-composer="controls"');
+    }
+    inlineControlsClaudeAnchor = input.slice(controlsStart, controlsEnd);
+    inlineControlsClaudeReplacement = `${inlineControlsClaudeAnchor},/* mirasim-speed-picker:measured-claude-row */${parent.sheet}&&${parent.agent}==="claude"&&${ui.jsx}.jsx("div",{className:"flex items-center gap-1 px-2.5 pb-2 pt-0",children:${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${parent.agent},disabled:!${parent.agents}.length,compact:true,separateRow:true})})`;
+  }
   if (/serviceTier|service_tier|speedTier|fastMode|ultracodeEnabled|data-mirasim-/.test(routeBody + input.slice(argsEnd, end))) fail('native-speed-control', 'The split input composer already handles speed controls');
   const hasNativeServiceTier = catalog[0].includes(`serviceTier:${catalog.groups.frame}.serviceTier`);
   if ((catalog[0].includes('serviceTier:') && !hasNativeServiceTier) || catalog[0].includes('serviceTiers:') || catalog[0].includes('fastMode:') || catalog[0].includes('ultracodeEnabled:')) {
@@ -231,8 +252,8 @@ function detectFrontendAssets(assets) {
     contextOwner: { path: catalogPath, context: context.groups.context, provider: provider.groups.provider },
     routeAnchor: compact[0],
     routeReplacement: compact[0].replace(`,${route.groups.tail},`, () => `,/* mirasim-speed-picker:compact */${measuredRoute ? `${route.groups.agent}==="codex"&&` : ''}${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${route.groups.agent},disabled:${route.groups.disabled},compact:true${measureProp}}),${route.groups.tail},`),
-    claudeRowAnchor: claudeRow?.[0] || null,
-    claudeRowReplacement: claudeRow ? claudeRow[0].replace(`,${claudeRow.groups.available}&&`, () => `,/* mirasim-speed-picker:measured-claude-row */${route.groups.agent}==="claude"&&${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${route.groups.agent},disabled:${route.groups.disabled},compact:true,separateRow:true}),${claudeRow.groups.available}&&`) : null,
+    claudeRowAnchor: inlineControlsClaudeAnchor || claudeRow?.[0] || null,
+    claudeRowReplacement: inlineControlsClaudeReplacement || (claudeRow ? claudeRow[0].replace(`,${claudeRow.groups.available}&&`, () => `,/* mirasim-speed-picker:measured-claude-row */${route.groups.agent}==="claude"&&${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${route.groups.agent},disabled:${route.groups.disabled},compact:true,separateRow:true}),${claudeRow.groups.available}&&`) : null),
     desktopAnchor: desktop[0],
     desktopReplacement: `${desktop[0]},/* mirasim-speed-picker:desktop */!${parent.sheet}&&${ui.jsx}.jsx(MirasimSpeedPickerV1,{agent:${parent.agent},disabled:!${parent.agents}.length})`,
     catalogAnchor: catalog[0],
