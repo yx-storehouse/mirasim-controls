@@ -27,6 +27,9 @@ const TRUSTED = {
     // 0.0.863+ adds only CodeBuddy's optional modelsUnread flag; removing that
     // branch yields the 0.0.854+ catalog fingerprint above verbatim.
     '3f4c8fb5d38bacf494256eb7e4306e84d4a28c027b853d41d6b25fda0242133e',
+    // 0.0.868+ adds only MiniMax Code default-model normalization; removing
+    // that branch yields the 0.0.863+ catalog fingerprint above verbatim.
+    '541fef632181ca3bf3b3a647f5a67052da3ce7812ae4ed71aeb8e4e01211c1f0',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [

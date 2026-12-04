@@ -399,9 +399,36 @@ function detectAntigravityBoostBackend(source) {
 
   const pniInitMatch = only(
     source,
-    regex(String.raw`,(?<pniInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?@ID=@ID\(require\("node:fs"\),1\),@ID=@ID\(require\("node:path"\),1\),${escape(omtInitMatch.groups.omtInit)}\(\),@ID\(\),${escape(omtInitMatch.groups.meeInit)}\(\)`),
+    regex(String.raw`,(?<pniInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?(?:@ID=@ID\(require\("node:fs"\),1\),)?@ID=@ID\(require\("node:path"\),1\),(?:@ID\(\),)?${escape(omtInitMatch.groups.omtInit)}\(\),@ID\(\),${escape(omtInitMatch.groups.meeInit)}\(\)`),
     'Antigravity history module initializer'
   );
+  const pniInitBody = extractBlockAt(source, pniInitMatch.index);
+  const readStepRe = new RegExp(`(?<![$\\w])${escape(mxlCallMatch.groups.readStepVar)}=\\(\\)=>null(?=[,;}])`);
+  if (!readStepRe.test(pniInitBody)) {
+    fail('antigravity-boost-structure-mismatch', 'Antigravity history module initializer does not own history readStep binding');
+  }
+  const rowVar = mxlCallMatch.groups.rowVar;
+  const rowFnMatches = [...source.matchAll(new RegExp(`(?<![$\\w])function ${escape(rowVar)}\\(`, 'g'))];
+  if (rowFnMatches.length > 1) {
+    fail('antigravity-boost-structure-mismatch', `Antigravity history row formatter (${rowVar}): expected at most one declaration, found ${rowFnMatches.length}`);
+  }
+  if (rowFnMatches.length === 1) {
+    const rowFnBody = extractBlockAt(source, rowFnMatches[0].index);
+    const toolInputMatch = only(
+      rowFnBody,
+      regex(String.raw`"input":(?<toolInputVar>@ID)\((?<rowTmp>@ID),\k<rowTmp>\["input"\]\)`),
+      'Antigravity history row formatter toolInput binding'
+    );
+    const toolInputRe = new RegExp(`(?<![$\\w])${escape(toolInputMatch.groups.toolInputVar)}=${ID}\\(\\(\\)=>\\[\\]\\)\\["toolInput"\\](?=[,;}])`);
+    if (!toolInputRe.test(pniInitBody)) {
+      fail('antigravity-boost-structure-mismatch', 'Antigravity history module initializer does not initialize history row toolInput binding');
+    }
+  } else {
+    const inlineRowRe = new RegExp(`(?<![$\\w])${escape(rowVar)}=(?!=)`);
+    if (!inlineRowRe.test(pniInitBody)) {
+      fail('antigravity-boost-structure-mismatch', 'Antigravity history module initializer does not initialize history row formatter');
+    }
+  }
 
   // 8. host["readSubAgentTrail"] & host["readSubAgentReport"]
   const readersMatch = only(

@@ -30,6 +30,8 @@ const TRUSTED = {
     'fd91b78231eccd0d13cc70d07e92ba1ca7c97c6a6e5dd97994774671aedef1bc',
     // 859 adds optional `option.short` fallback before `option.label` in trigger text.
     '490bad5c0b482942ce667f961e5ba4a898b0cf082b9b664602ad192f86b673f3',
+    // 868 adds optional `option.badge` pill rendering and includes it in option aria-label.
+    '8f0c06bfa9b8fb99d280011d4c8812b11025276ba237c850933bdd3a91cf9b8d',
   ],
   request: [
     '66d0ec3ae961168f24ef7d347baeb33c80007301593b096cbb099b23d72e4383',
