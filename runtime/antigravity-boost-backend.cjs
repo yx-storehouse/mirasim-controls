@@ -385,11 +385,19 @@ function detectAntigravityBoostBackend(source) {
   );
 
   // Find brainDir helper `yw`, sqlite step reader `Smt`, and Pni module initializer (for Eni)
-  const brainHelper = only(
+  const brainHelperMatch = only(
     source,
-    regex(String.raw`function (?<name>@ID)\(@ID,@ID=@ID\["default"\]\["homedir"\]\(\)\)\{return @ID\["default"\]\["join"\]\(@ID,"\.gemini","antigravity-cli","brain",@ID,"\.system_generated"\)\}`),
+    regex(String.raw`function (?<name>@ID)\((?<conv>@ID),(?<home>@ID)=@ID\["default"\]\["homedir"\]\(\)\)\{return @ID\["default"\]\["join"\]\((?:\k<home>,"\.gemini","antigravity-cli"|(?<rootFn>@ID)\(\k<conv>,\k<home>\)),"brain",\k<conv>,"\.system_generated"\)\}`),
     'Antigravity brain path helper'
-  ).groups.name;
+  );
+  if (brainHelperMatch.groups.rootFn) {
+    only(
+      source,
+      regex(String.raw`function ${escape(brainHelperMatch.groups.rootFn)}\((?<conv>@ID),(?<home>@ID)\)\{let (?<cli>@ID)=@ID\["default"\]\["join"\]\(\k<home>,"\.gemini","antigravity-cli"\),(?<desk>@ID)=@ID\["default"\]\["join"\]\(\k<home>,"\.gemini","antigravity"\),`),
+      'Antigravity root directory resolver'
+    );
+  }
+  const brainHelper = brainHelperMatch.groups.name;
 
   const sqliteStepFactory = only(
     source,
