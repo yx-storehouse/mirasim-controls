@@ -55,6 +55,7 @@ const MirasimPowertoolsBusV1 = (() => {
   function rpc(client, action, params = {}, timeoutMs = 20000) {
     const c = client || state.activeClient;
     if (!c) return Promise.reject(new Error("Host client unavailable"));
+    if (c.connected === false) return Promise.reject(new Error("Host client offline"));
     const reqId = `mpt-${Date.now().toString(36)}-${++reqSeq}`;
     return __REQUEST__(
       c,
@@ -3599,19 +3600,45 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
     if (!client || !sessionKey) { setLive(null); return; }
     setLive(prev => (prev && prev.sessionKey === sessionKey ? prev : null));
     let cancelled = false;
-    const poll = () => {
-      MirasimPowertoolsBusV1.rpc(client, "sessionLive", { sessionKey, agent: agent || "" }, 10000)
+    let inFlight = false;
+    const isPaneVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return false;
+      const el = composerRef?.current;
+      if (el?.closest?.("[data-pane-hidden], .pane-parked, [inert]")) return false;
+      return true;
+    };
+    const poll = (force = false) => {
+      if (cancelled || inFlight || client.connected === false) return;
+      if (!force && !isPaneVisible()) return;
+      inFlight = true;
+      MirasimPowertoolsBusV1.rpc(client, "sessionLive", { sessionKey, agent: agent || "" }, 12000)
         .then(data => {
           if (!cancelled && (!data || !data.sessionKey || data.sessionKey === sessionKey)) {
             setLive(data);
           }
         })
-        .catch(() => {});
+        .catch(() => {})
+        .finally(() => { inFlight = false; });
     };
     poll();
-    const iv = setInterval(poll, (busy || sending) ? 2000 : 10000);
-    return () => { cancelled = true; clearInterval(iv); };
-  }, [client, sessionKey, agent, busy, sending]);
+    const iv = setInterval(() => poll(false), (busy || sending) ? 4000 : 12000);
+    const onWake = () => { if (isPaneVisible()) poll(false); };
+    const offConn = typeof client.onConnection === "function" ? client.onConnection(up => { if (up) onWake(); }) : null;
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onWake);
+    const tile = composerRef?.current?.closest?.("[data-tile-key]") || null;
+    let paneObserver = null;
+    if (tile && typeof MutationObserver === "function") {
+      paneObserver = new MutationObserver(() => onWake());
+      try { paneObserver.observe(tile, { attributes: true, attributeFilter: ["data-pane-hidden", "class", "inert"] }); } catch {}
+    }
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+      offConn?.();
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onWake);
+      try { paneObserver?.disconnect(); } catch {}
+    };
+  }, [client, sessionKey, agent, busy, sending, composerRef]);
 
   // Reposition & click-outside / Esc close for interactive Session Stats Popover
   React.useEffect(() => {

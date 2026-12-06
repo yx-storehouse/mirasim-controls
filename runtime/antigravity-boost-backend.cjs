@@ -34,6 +34,9 @@ const TRUSTED = Object.freeze({
   agySubagentHistory: ['fbb654344aa59e515c4436f22c78b7811bad0cdeefe995f3742c0495d94397f1'],
   hostSubagentReaders: ['d314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec'],
   agyToolDetailReader: ['5482a00bbe890803134f33757fbaa4079e4d46ffe2ba663cc69fb11850e70d29'],
+  agyTailStatus: ['63dfd38fb4aa7890fb21e04d81b280d055693a964ba99c7dfa214aadca68f579'],
+  agyNativeDbCache: ['7e54ad9348db18137bb0ee9c5e0d473ec9a8a30b5c346f5654db6a76b7c3a10f'],
+  agyListNativeSessions: ['2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b'],
 });
 
 const RESPONSIBILITIES = Object.freeze({
@@ -46,6 +49,9 @@ const RESPONSIBILITIES = Object.freeze({
   agySubagentHistory: 'Antigravity historical subagent loader',
   hostSubagentReaders: 'Host subagent trail and report readers',
   agyToolDetailReader: 'Antigravity lazy tool detail reader',
+  agyTailStatus: 'Antigravity transcript tail running-state classifier',
+  agyNativeDbCache: 'Antigravity conversation summaries SQLite WAL cache',
+  agyListNativeSessions: 'Antigravity external Desktop/CLI session status mapper',
 });
 
 const KEYWORDS = new Set(('function const let var if else return throw new typeof void null true false for of in while do break continue switch case default try catch finally async await yield class extends static get set delete this super instanceof import export from as with debugger').split(' '));
@@ -237,11 +243,76 @@ function structuralFingerprintRegexSafe(source) {
   return crypto.createHash('sha256').update(normalized.join('\n')).digest('hex');
 }
 
-function extractBlockAt(source, startIdx) {
-  const brace = source.indexOf('{', startIdx);
+function extractBlockAt(source, startIdx, bodyStartSearchFrom = startIdx) {
+  const brace = source.indexOf('{', bodyStartSearchFrom);
   if (brace < 0) fail('antigravity-boost-structure-mismatch', 'Missing opening brace for target block');
   const end = balancedJsEnd(source, brace, '{', '}');
   return source.slice(startIdx, end);
+}
+
+function detectAgyNativeStatusWatch(source, evidence) {
+  const hasNativeStatus = source.includes('CASCADE_RUN_STATUS_RUNNING') || source.includes('"agy-tail-state-v1"');
+  if (!hasNativeStatus) return null;
+
+  const tailMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<arg>@ID)\)\{if\(\k<arg>\["type"\]==="PLANNER_RESPONSE"\)\{if\(\k<arg>\["status"\]==="CANCELED"\)return"idle";`),
+    'Antigravity transcript tail classifier'
+  );
+  const agyTailStatus = {
+    ...tailMatch.groups,
+    body: extractBlockAt(source, tailMatch.index),
+  };
+
+  const dbCacheMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{let (?<dbVar>@ID)=(?<pathMod>@ID)\["default"\]\["join"\]\((?<rootFn>@ID)\(\k<storeArg>,\k<homeArg>\),"conversation_summaries\.db"\),\{exists:(?<existsVar>@ID),signature:(?<sigVar>@ID)\}=(?<oilFn>@ID)\(\k<dbVar>\);if\(!\k<existsVar>\)return (?<mapVar>@ID)\["delete"\]\(\k<dbVar>\),null;let (?<hitVar>@ID)=\k<mapVar>\["get"\]\(\k<dbVar>\);if\(\k<hitVar>&&\k<hitVar>\["signature"\]===\k<sigVar>\)return \k<hitVar>;try\{let (?<resVar>@ID)=(?<lilFn>@ID)\(\k<dbVar>,\k<sigVar>,\k<storeArg>\);return \k<resVar>\?\(\k<mapVar>\["set"\]\(\k<dbVar>,\k<resVar>\),\k<resVar>\):\k<hitVar>\?\?null\}catch\{return \k<hitVar>\?\?null\}\}`),
+    'Antigravity conversation summaries DB cache reader'
+  );
+  const agyNativeDbCache = {
+    ...dbCacheMatch.groups,
+    body: extractBlockAt(source, dbCacheMatch.index),
+  };
+
+  const listMatch = only(
+    source,
+    regex(String.raw`function (?<name>@ID)\((?<dirArg>@ID),(?<optArg>@ID)=\{\}\)\{let @ID=@ID\(\k<optArg>\["home"\]\);@ID\(@ID\);let @ID=@ID\(\k<dirArg>\),@ID=new Set,@ID=\[\];for\(let @ID of @ID\)for\(let @ID of ${escape(agyNativeDbCache.name)}\(@ID,@ID\)\?\.\["byWorkdir"\]\["get"\]\(@ID\)\?\?\[\]\)`),
+    'Antigravity native sessions lister'
+  );
+  const bodyBrace = source.indexOf('){', listMatch.index);
+  const agyListNativeSessions = {
+    ...listMatch.groups,
+    body: extractBlockAt(source, listMatch.index, bodyBrace < 0 ? listMatch.index : bodyBrace + 1),
+  };
+  const tailEvalMatch = only(
+    agyListNativeSessions.body,
+    regex(String.raw`let (?<dilVar>@ID)=(?<trFileVar>@ID)&&(?<trStatVar>@ID)\?(?<dilFn>@ID)\(\k<trFileVar>,\k<trStatVar>\):null,(?<dbRunVar>@ID)=(?<metaVar>@ID)\["status"\]==="CASCADE_RUN_STATUS_RUNNING"\|\|\k<metaVar>\["notFullyIdle"\],(?<runVar>@ID)=false,(?<srcVar>@ID)="transcript",(?<staleVar>@ID);\k<dilVar>&&\k<trStatVar>\?\k<dilVar>\["tailState"\]==="running"\?(?<nowVar>@ID)-\k<trStatVar>\["mtimeMs"\]<(?<quVar>@ID)\?\(\k<runVar>=true,\k<staleVar>=\k<trStatVar>\["mtimeMs"\]\+\k<quVar>\):\k<srcVar>="mtime":\k<dilVar>\["tailState"\]===null&&\k<dbRunVar>&&\k<nowVar>-(?<updVar>@ID)<\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\):\k<dbRunVar>&&\k<nowVar>-\k<updVar><\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\);`),
+    'Antigravity native sessions running status check'
+  );
+  agyListNativeSessions.tailAnchor = tailEvalMatch[0];
+  agyListNativeSessions.tailGroups = tailEvalMatch.groups;
+
+  for (const [family, item] of Object.entries({ agyTailStatus, agyNativeDbCache, agyListNativeSessions })) {
+    const fingerprint = structuralFingerprintRegexSafe(item.body);
+    evidence.push({ family, function: item.name, fingerprint });
+    if (!TRUSTED[family]?.includes(fingerprint)) {
+      const responsibility = RESPONSIBILITIES[family];
+      fail(
+        'antigravity-boost-unverified-structure',
+        `${responsibility} (${family}, ${item.name}) logic changed; manual adaptation is required`,
+        {
+          family,
+          responsibility,
+          function: item.name,
+          fingerprint,
+          expectedFingerprints: [...(TRUSTED[family] || [])],
+          actualFingerprint: fingerprint,
+        }
+      );
+    }
+  }
+
+  return { agyTailStatus, agyNativeDbCache, agyListNativeSessions };
 }
 
 function detectAntigravityBoostBackend(source) {
@@ -515,6 +586,12 @@ function detectAntigravityBoostBackend(source) {
     }
   }
 
+  const nativeStatusEvidence = [];
+  const nativeStatus = detectAgyNativeStatusWatch(source, nativeStatusEvidence);
+  if (nativeStatus) {
+    evidence.push(...nativeStatusEvidence);
+  }
+
   return {
     compatible: true,
     supported: true,
@@ -543,8 +620,71 @@ function detectAntigravityBoostBackend(source) {
       lyiEmpty,
       lyiDropKeys,
       ldcBody,
+      nativeStatus,
     },
   };
+}
+
+function buildTailStatusReplacement(s) {
+  return (
+    `function ${s.name}(${s.arg}){` +
+    `/* ${MARKER}:tail-status */` +
+    `if(${s.arg}["type"]==="PLANNER_RESPONSE"){` +
+    `let _st=${s.arg}["status"];` +
+    `if(_st==="CANCELED"||_st==="CANCELLED"||_st==="ERROR"||_st==="FAILED")return"idle";` +
+    `let _tc=Array["isArray"](${s.arg}["tool_calls"])&&${s.arg}["tool_calls"]["length"]>0;` +
+    `return _st==="DONE"&&!_tc?"idle":"running"` +
+    `}` +
+    `if(${s.arg}["type"]==="ERROR_MESSAGE")return"idle";` +
+    `if(${s.arg}["type"]==="GENERIC"||${s.arg}["type"]==="SYSTEM_MESSAGE"){` +
+    `let _st=${s.arg}["status"];` +
+    `return _st==="CANCELED"||_st==="CANCELLED"?"idle":"running"` +
+    `}` +
+    `return ${s.arg}["type"]==="USER_INPUT"?"running":null` +
+    `}`
+  );
+}
+
+function buildNativeDbCacheReplacement(c) {
+  return (
+    `function ${c.name}(${c.homeArg},${c.storeArg}="cli"){` +
+    `/* ${MARKER}:wal-db-cache */` +
+    `let ${c.dbVar}=${c.pathMod}["default"]["join"](${c.rootFn}(${c.storeArg},${c.homeArg}),"conversation_summaries.db"),` +
+    `{exists:${c.existsVar},signature:${c.sigVar}}=${c.oilFn}(${c.dbVar});` +
+    `if(!${c.existsVar})return ${c.mapVar}["delete"](${c.dbVar}),null;` +
+    `let ${c.hitVar}=${c.mapVar}["get"](${c.dbVar}),_now=Date["now"](),_hasWal=!${c.sigVar}["endsWith"]("|-");` +
+    `if(${c.hitVar}&&${c.hitVar}["signature"]===${c.sigVar}&&(!(_hasWal||${c.hitVar}["_mirasimHasRunning"])||_now-(${c.hitVar}["_mirasimReadAt"]||0)<2e3))return ${c.hitVar};` +
+    `try{` +
+    `let ${c.resVar}=${c.lilFn}(${c.dbVar},${c.sigVar},${c.storeArg});` +
+    `if(${c.resVar}){` +
+    `let _live=false;` +
+    `for(let _r of ${c.resVar}["byId"]["values"]()){if(_r["status"]==="CASCADE_RUN_STATUS_RUNNING"||_r["notFullyIdle"]){_live=true;break}}` +
+    `${c.resVar}["_mirasimReadAt"]=_now,${c.resVar}["_mirasimHasRunning"]=_live,` +
+    `${c.mapVar}["set"](${c.dbVar},${c.resVar});` +
+    `return ${c.resVar}` +
+    `}` +
+    `return ${c.hitVar}??null` +
+    `}catch{return ${c.hitVar}??null}` +
+    `}`
+  );
+}
+
+function buildListNativeSessionsReplacement(l) {
+  const g = l.tailGroups;
+  const fixedBlock =
+    `/* ${MARKER}:native-idle */` +
+    `let ${g.dilVar}=${g.trFileVar}&&${g.trStatVar}?${g.dilFn}(${g.trFileVar},${g.trStatVar}):null,` +
+    `${g.dbRunVar}=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_RUNNING"||${g.metaVar}["notFullyIdle"],` +
+    `${g.runVar}=false,${g.srcVar}="transcript",${g.staleVar};` +
+    `let _mirasimDbIdle=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_IDLE"&&!${g.metaVar}["notFullyIdle"];` +
+    `if(${g.dilVar}&&${g.trStatVar}){` +
+    `if(${g.dilVar}["tailState"]==="running"){` +
+    `if(_mirasimDbIdle&&(!${g.metaVar}["updatedMs"]||${g.trStatVar}["mtimeMs"]<=${g.metaVar}["updatedMs"]+5e3)){}` +
+    `else if(${g.nowVar}-${g.trStatVar}["mtimeMs"]<${g.quVar}){${g.runVar}=true,${g.staleVar}=${g.trStatVar}["mtimeMs"]+${g.quVar}}` +
+    `else ${g.srcVar}="mtime"` +
+    `}else ${g.dilVar}["tailState"]===null&&${g.dbRunVar}&&${g.nowVar}-${g.updVar}<${g.quVar}&&(${g.runVar}=true,${g.staleVar}=${g.updVar}+${g.quVar})` +
+    `}else ${g.dbRunVar}&&${g.nowVar}-${g.updVar}<${g.quVar}&&(${g.runVar}=true,${g.staleVar}=${g.updVar}+${g.quVar});`;
+  return replaceOnce(l.body, l.tailAnchor, fixedBlock, 'Respect CASCADE_RUN_STATUS_IDLE when listing Antigravity Desktop/CLI sessions');
 }
 
 function buildCommandsReplacement(m) {
@@ -1041,6 +1181,11 @@ function patchAntigravityBoostBackend(source) {
     [m.mxlCall.match, buildMxlCallReplacement(m), 'Emit nested /boost child subagent cards in Antigravity conversation history'],
     [m.hostSubagentReaders.body, buildReadersReplacement(m), 'Enable lazy full report and tool trail loading for Antigravity subagents'],
     [m.agyToolDetailReader.body, buildLyiReplacement(m), 'Enable full untruncated Brief loading for L1 and nested Antigravity subagents'],
+    ...(m.nativeStatus ? [
+      [m.nativeStatus.agyTailStatus.body, buildTailStatusReplacement(m.nativeStatus.agyTailStatus), 'Recognize ERROR_MESSAGE and cancelled/failed Antigravity tail steps as idle'],
+      [m.nativeStatus.agyNativeDbCache.body, buildNativeDbCacheReplacement(m.nativeStatus.agyNativeDbCache), 'Expire WAL-backed or active Antigravity summary DB cache entries on Windows NTFS'],
+      [m.nativeStatus.agyListNativeSessions.body, buildListNativeSessionsReplacement(m.nativeStatus.agyListNativeSessions), 'Stop reporting Antigravity Desktop/CLI sessions as running once SQLite marks them CASCADE_RUN_STATUS_IDLE'],
+    ] : []),
   ];
   for (const [before, after, label] of edits) {
     source = replaceOnce(source, before, after, label);

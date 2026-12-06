@@ -160,8 +160,14 @@ var __mirasimPowertoolsRpc = (() => {
   const dbCache = new Map();
   const transcriptCache = new Map();
   const sessionRecordCache = new Map();
+  const bankTurnAt = new Map();
+  const bankTurnPhase = new Map();
+  const sessionLiveInflight = new Map();
   const DB_CACHE_LIMIT = 256;
   const WAL_CACHE_TTL_MS = 2000;
+  const BANK_COOLDOWN_MS = 8000;
+  const yieldEventLoop = () => (typeof setImmediate === "function" ? new Promise(r => setImmediate(r)) : Promise.resolve());
+  let lastAllBankAt = 0;
   let settingsCache = null;
 
   function sanitizeSettings(raw) {
@@ -916,11 +922,12 @@ var __mirasimPowertoolsRpc = (() => {
     return map;
   }
 
-  function scanAgyEvents(settings, fromMs, toMs) {
+  async function scanAgyEvents(settings, fromMs, toMs) {
     if (!DatabaseSync) return { events: [], cliDbIds: new Set() };
     const seenIds = new Set();
     const cliDbIds = new Set();
     const out = [];
+    let scanned = 0;
     for (const root of agyRoots(settings)) {
       const convDir = path.join(root.dir, "conversations");
       if (!fs.existsSync(convDir)) continue;
@@ -928,6 +935,7 @@ var __mirasimPowertoolsRpc = (() => {
       try { entries = fs.readdirSync(convDir, { withFileTypes: true }); } catch { continue; }
       for (const entry of entries) {
         if (!entry.isFile() || !entry.name.endsWith(".db")) continue;
+        if ((++scanned & 7) === 0) await yieldEventLoop();
         const dbPath = path.join(convDir, entry.name);
         const convId = entry.name.slice(0, -3);
         if (root.tag === "antigravity-cli") cliDbIds.add(convId);
@@ -959,12 +967,17 @@ var __mirasimPowertoolsRpc = (() => {
     const rows = [];
     let cursor = 0;
     const maxPages = sessionFilter ? 2 : 12;
+    const exactFromMs = fromMs > 0 ? fromMs : 0;
+    // Quantize fromMs so Mirasim's N6r range cache hits across repeated sessionLive/overview polls
+    // instead of missing on every millisecond Date.now() shift.
+    const bucketMs = sessionFilter ? 86400e3 : 60e3;
+    const queryFromMs = exactFromMs > 0 ? Math.floor(exactFromMs / bucketMs) * bucketMs : 0;
     for (let page = 0; page < maxPages; page++) {
       let res;
       try {
         res = await deps.traffic()["calls"]({
           userId,
-          fromMs: fromMs > 0 ? fromMs : 0,
+          fromMs: queryFromMs,
           toMs: toMs > 0 ? toMs : Date.now() + 60000,
           ...(sessionFilter ? { filter: { sessions: [sessionFilter] } } : {}),
           cursor,
@@ -972,7 +985,11 @@ var __mirasimPowertoolsRpc = (() => {
         });
       } catch { break; }
       const batch = Array.isArray(res?.rows) ? res.rows : [];
-      for (const r of batch) rows.push(r);
+      for (const r of batch) {
+        const rTs = Number(r?.ts) || 0;
+        if (exactFromMs > 0 && rTs > 0 && rTs < exactFromMs) continue;
+        rows.push(r);
+      }
       if (res?.nextCursor == null || batch.length === 0) break;
       cursor = res.nextCursor;
     }
@@ -1032,12 +1049,16 @@ var __mirasimPowertoolsRpc = (() => {
   }
 
   async function collectAllEvents(server, client, deps, settings, fromMs, toMs) {
-    const agyScan = scanAgyEvents(settings, fromMs, toMs);
+    const agyScan = await scanAgyEvents(settings, fromMs, toMs);
     const agyEvents = agyScan.events;
     const cliDbIds = agyScan.cliDbIds;
     let trafficEvents = [];
     if (settings.sources.mirasimTraffic) {
-      try { server?.["host"]?.["bankRunningDirectTurns"]?.(); } catch {}
+      const nowMs = Date.now();
+      if (nowMs - lastAllBankAt >= 5000) {
+        lastAllBankAt = nowMs;
+        try { server?.["host"]?.["bankRunningDirectTurns"]?.(); } catch {}
+      }
       const userId = deps?.userIdOf ? deps.userIdOf(client) : undefined;
       trafficEvents = await scanTrafficEvents(deps, userId, fromMs, toMs, null);
     }
@@ -1543,7 +1564,23 @@ var __mirasimPowertoolsRpc = (() => {
     }
 
     if (!events.length && mirasimSessionId && settings.sources.mirasimTraffic) {
-      try { server?.["host"]?.["bankRunningDirectTurns"]?.([mirasimSessionId]); } catch {}
+      const prevBankAt = bankTurnAt.get(mirasimSessionId) || 0;
+      const prevPhase = bankTurnPhase.get(mirasimSessionId) || null;
+      const curPhase = livePhase || null;
+      const activePhases = ["streaming", "queued", "awaiting"];
+      const wasActive = Boolean(prevPhase && activePhases.includes(prevPhase));
+      const isNowActive = Boolean(curPhase && activePhases.includes(curPhase));
+      const settledTransition = wasActive && !isNowActive;
+      const shouldBank = !bankTurnAt.has(mirasimSessionId) || settledTransition || (isNowActive && (now - prevBankAt) >= BANK_COOLDOWN_MS);
+      if (shouldBank) {
+        bankTurnAt.delete(mirasimSessionId);
+        bankTurnAt.set(mirasimSessionId, now);
+        if (bankTurnAt.size > 256) bankTurnAt.delete(bankTurnAt.keys().next().value);
+        try { server?.["host"]?.["bankRunningDirectTurns"]?.([mirasimSessionId]); } catch {}
+      }
+      bankTurnPhase.delete(mirasimSessionId);
+      bankTurnPhase.set(mirasimSessionId, curPhase);
+      if (bankTurnPhase.size > 256) bankTurnPhase.delete(bankTurnPhase.keys().next().value);
       const userId = deps?.userIdOf ? deps.userIdOf(client) : undefined;
       const rows = await scanTrafficEvents(deps, userId, now - 30 * 86400e3, now + 60000, mirasimSessionId);
       events = rows.map(ev => {
@@ -1677,7 +1714,15 @@ var __mirasimPowertoolsRpc = (() => {
         return reply(true, { settings: saved, baselinePricing: BASELINE_PRICING });
       }
       if (action === "sessionLive") {
-        const live = await buildSessionLive(server, client, deps, params, settings);
+        const inflightKey = String(params?.sessionKey || "") + "\0" + String(params?.agent || "");
+        let pending = sessionLiveInflight.get(inflightKey);
+        if (!pending) {
+          pending = buildSessionLive(server, client, deps, params, settings).finally(() => {
+            if (sessionLiveInflight.get(inflightKey) === pending) sessionLiveInflight.delete(inflightKey);
+          });
+          sessionLiveInflight.set(inflightKey, pending);
+        }
+        const live = await pending;
         return reply(true, live);
       }
       if (action === "overview") {

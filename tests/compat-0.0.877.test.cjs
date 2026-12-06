@@ -180,7 +180,186 @@ test('0.0.875/0.0.877 Antigravity Boost detects dual-root Ops+wv helper, reads b
   );
 });
 
-test('0.0.877 bundled-manager detects ABI 266, kit 4.8.6, and verifies Mira.exe fuse', t => {
+test('0.0.877 Antigravity native status watch fixes stopped Desktop sessions, WAL cache, and tail statuses (fail-closed)', t => {
+  const { DatabaseSync } = require('node:sqlite');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-877-native-watch-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const workdir = path.join(tmp, 'proj');
+  const cliRoot = path.join(tmp, '.gemini', 'antigravity-cli');
+  const deskRoot = path.join(tmp, '.gemini', 'antigravity');
+  fs.mkdirSync(workdir, { recursive: true });
+  fs.mkdirSync(cliRoot, { recursive: true });
+  fs.mkdirSync(deskRoot, { recursive: true });
+
+  const nativeWatchFixture = [
+    buildAntigravity877Fixture(),
+    'const { DatabaseSync: __DbSync } = require("node:sqlite");',
+    'var bv = { default: path };',
+    'function $kt(h) { return h || mockHome; }',
+    'function iwe() {}',
+    'function bR(p) { return p; }',
+    'function Zsl(p) { return p; }',
+    'function a_n(store, home) { return store === "cli" ? path.join(home, ".gemini", "antigravity-cli") : path.join(home, ".gemini", "antigravity"); }',
+    'function Rhs(store, id, home) { return path.join(a_n(store, home), "conversations", id + ".db"); }',
+    'function AR(p) { return Df["default"]["existsSync"](p); }',
+    'function nil(id, store, home) { const f = path.join(a_n(store, home), "brain", id, ".system_generated", "logs", "transcript.jsonl"); try { return { file: f, stat: Df["default"]["statSync"](f) }; } catch { return { file: f, stat: null }; } }',
+    'function mi(p) { try { return Df["default"]["statSync"](p); } catch { return null; } }',
+    'function Qh(fn) { return fn(); }',
+    'function Ip(c) { return \'"\' + c + \'"\'; }',
+    'function Va(dbPath, fn) { const db = new __DbSync(dbPath, { readOnly: true }); try { return fn(db); } finally { db.close(); } }',
+    'function rh(db, tbl) { return new Set(db.prepare("PRAGMA table_info(" + tbl + ")").all().map(r => r.name)); }',
+    'var Xsl = ["conversation_id","title","preview","step_count","workspace_uris","parent_conversation_id","nesting_depth","status","not_fully_idle","last_modified_time","last_user_input_time"];',
+    'function vje(v) { return v == null ? "" : String(v); }',
+    'function ril(v) { const s = vje(v).trim(); return s || null; }',
+    'function s_n(v, n) { return vje(v).slice(0, n) || null; }',
+    'function r_n(v) { return Number(v) || 0; }',
+    'function Qkt(v) { if (typeof v === "number") return v; const p = Date.parse(v || ""); return Number.isFinite(p) ? p : 0; }',
+    'function iil(v) { try { return JSON.parse(v)[0] || null; } catch { return null; } }',
+    'var kje = /^[A-Za-z0-9-]+$/;',
+    'var n_n = new Map(), zsl = new Map(), Vsl = new Map(), til = ["cli", "desktop"], Qu = 10 * 6e4;',
+    'var Ths = [65536], Wsl = 65536, Chs = /\\s+\\(([^)]+)\\)$/;',
+    'function Rl(_cache, _f, _s, fn) { return fn(); }',
+    'function Dd(file, _stat, off, len) { const fd = Df["default"]["openSync"](file, "r"); try { const buf = Buffer.alloc(len); Df["default"]["readSync"](fd, buf, 0, len, off); return buf.toString("utf8"); } finally { Df["default"]["closeSync"](fd); } }',
+    'function oil(a2){return Qh(()=>{let b2=mi(a2);if(!b2?.["isFile"]())return{"exists":false,"signature":"-|-"};let c2=mi(a2+"-wal");return{"exists":true,"signature":b2["mtimeMs"]+":"+b2["size"]+"|"+(c2&&c2["size"]>0?c2["mtimeMs"]+":"+c2["size"]:"-")}})}',
+    'function ail(a2,b2){return a2["map"](c2=>b2["has"](c2)?Ip(c2):"NULL AS "+Ip(c2))["join"](", ")}',
+    'function lil(b2,f2,g2){let h2=Va(b2,m2=>{if(!m2["prepare"]("SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'conversation_summaries\'")["all"]()["length"])return[];let p2=rh(m2,"conversation_summaries");return p2["has"]("conversation_id")?m2["prepare"]("SELECT "+ail(Xsl,p2)+\' FROM "conversation_summaries"\')["all"]():[]}),j8=new Map,k2=new Map;for(let m2 of h2){let p2=vje(m2["conversation_id"])["trim"]();if(!p2||!kje["test"](p2))continue;let q10=iil(m2["workspace_uris"]),v2={"id":p2,"store":g2,"title":ril(m2["title"]),"preview":s_n(vje(m2["preview"]),200),"stepCount":r_n(m2["step_count"]),"cwd":q10,"parentId":vje(m2["parent_conversation_id"])["trim"]()||null,"nestingDepth":r_n(m2["nesting_depth"]),"status":vje(m2["status"])["trim"](),"notFullyIdle":!!r_n(m2["not_fully_idle"]),"updatedMs":Qkt(m2["last_modified_time"]),"promptedMs":Qkt(m2["last_user_input_time"])};if(j8["set"](p2,v2),!v2["parentId"]&&v2["nestingDepth"]===0&&v2["stepCount"]>0&&q10){let w2=Zsl(q10),x6=k2["get"](w2);x6||k2["set"](w2,x6=[]),x6["push"](v2)}}for(let y10 of k2["values"]())y10["sort"]((z3,A2)=>A2["updatedMs"]-z3["updatedMs"]||(z3["id"]<A2["id"]?1:-1));return{"signature":f2,"byId":j8,"byWorkdir":k2}}',
+    'function i_n(b2,c2="cli"){let d2=bv["default"]["join"](a_n(c2,b2),"conversation_summaries.db"),{exists:f2,signature:g2}=oil(d2);if(!f2)return n_n["delete"](d2),null;let h2=n_n["get"](d2);if(h2&&h2["signature"]===g2)return h2;try{let j8=lil(d2,g2,c2);return j8?(n_n["set"](d2,j8),j8):h2??null}catch{return h2??null}}',
+    'function o_n(a2){let b2=a2["trim"]();if(!b2||b2[0]!=="{")return null;try{return JSON["parse"](b2)}catch{return null}}',
+    'function Bhs(a2){if(a2["type"]==="PLANNER_RESPONSE"){if(a2["status"]==="CANCELED")return"idle";let b2=Array["isArray"](a2["tool_calls"])&&a2["tool_calls"]["length"]>0;return a2["status"]==="DONE"&&!b2?"idle":"running"}return a2["type"]==="USER_INPUT"||a2["type"]==="GENERIC"||a2["type"]==="SYSTEM_MESSAGE"?"running":null}',
+    'function cil(a2){let b2=a2?.["trim"]();if(!b2)return{"model":null,"effort":null};let c2=Chs["exec"](b2)?.[1]??null;return{"model":b2["replace"](Chs,""),"effort":c2}}',
+    'function dil(a2,b2){return Rl(zsl,a2,b2,()=>{let g2=null,j8=null;try{let w2=Dd(a2,b2,0,Math["min"](Wsl,b2["size"]));for(let x6 of w2["split"]("\\n")){let y10=o_n(x6);if(y10){if(!g2&&typeof y10["created_at"]=="string"){let z3=Qkt(y10["created_at"]);z3>0&&(g2=new Date(z3)["toISOString"]())}if(y10["type"]==="USER_INPUT"){let A2=Qkt(y10["created_at"]);A2>0&&(g2=new Date(A2)["toISOString"]()),j8=s_n(y10["content"],200);break}}}}catch{}let k2=null,m2=null,q10=null,v2=null;for(let B2 of Ths){let D2=Math["min"](B2,b2["size"]),E2;try{E2=Dd(a2,b2,b2["size"]-D2,D2)}catch{break}let F10=E2["split"]("\\n");for(let G8=F10["length"]-1;G8>=0;G8--){let H8=o_n(F10[G8]);if(H8){if(v2===null&&(v2=Bhs(H8)),!m2&&H8["type"]==="PLANNER_RESPONSE"&&H8["model"]){let I2=cil(H8["model"]);m2=I2["model"],q10=I2["effort"]}if(!k2&&(H8["type"]==="PLANNER_RESPONSE"||H8["type"]==="USER_INPUT")&&(k2=s_n(H8["content"],200)),v2!==null&&m2&&k2)break}}if(v2!==null&&m2||D2>=b2["size"])break}return{"createdAt":g2,"openingText":j8,"preview":k2,"model":m2,"effort":q10,"tailState":v2}})}',
+    'function Ehs(a2){return a2>0?new Date(a2)["toISOString"]():null}',
+    'function tbe(b2,g2={}){let j8=$kt(g2["home"]);iwe(j8);let k2=bR(b2),m2=new Set,q10=[];for(let y10 of til)for(let z3 of i_n(j8,y10)?.["byWorkdir"]["get"](k2)??[])m2["has"](z3["id"])||(m2["add"](z3["id"]),q10["push"](z3));if(!q10["length"])return[];q10["sort"]((A2,B2)=>B2["updatedMs"]-A2["updatedMs"]||(A2["id"]<B2["id"]?1:-1));let v2=g2["limit"]&&g2["limit"]>0?Math["max"](g2["limit"]*2,g2["limit"]+24):q10["length"],w2=[];for(let A2 of q10){if(w2["length"]>=v2)break;if(!AR(Rhs(A2["store"],A2["id"],j8)))continue;let B2=nil(A2["id"],A2["store"],j8),D2=B2?.["file"]??null,E2=B2?.["stat"]??null,F10=A2["status"]==="CASCADE_RUN_STATUS_RUNNING"||A2["notFullyIdle"];if(!E2&&!F10)continue;let G8=Math["max"](A2["updatedMs"],E2?.["mtimeMs"]??0);G8<=0||w2["push"]({"meta":A2,"trFile":D2,"trStat":E2,"updatedMs":G8})}w2["sort"]((H8,I2)=>I2["updatedMs"]-H8["updatedMs"]||(H8["meta"]["id"]<I2["meta"]["id"]?1:-1)),g2["limit"]&&g2["limit"]>0&&(w2["length"]=Math["min"](w2["length"],g2["limit"]));let x6=Date["now"]();return w2["map"](({meta:H8,trFile:I2,trStat:J10,updatedMs:K3})=>{let L10=I2&&J10?dil(I2,J10):null,M2=H8["status"]==="CASCADE_RUN_STATUS_RUNNING"||H8["notFullyIdle"],N2=false,P2="transcript",Q10;L10&&J10?L10["tailState"]==="running"?x6-J10["mtimeMs"]<Qu?(N2=true,Q10=J10["mtimeMs"]+Qu):P2="mtime":L10["tailState"]===null&&M2&&x6-K3<Qu&&(N2=true,Q10=K3+Qu):M2&&x6-K3<Qu&&(N2=true,Q10=K3+Qu);let R2=L10?.["openingText"]??H8["preview"]??H8["title"]??null;return{"sessionId":H8["id"],"title":H8["title"]??R2,"openingText":R2,"preview":L10?.["preview"]??H8["preview"]??H8["title"]??null,"cwd":H8["cwd"],"model":L10?.["model"]??null,"effort":L10?.["effort"]??null,"createdAt":L10?.["createdAt"]??Ehs(H8["promptedMs"]||H8["updatedMs"]),"updatedAt":Ehs(K3),"running":N2,"runSource":P2,...Q10!==void 0?{"staleAt":Q10}:{},"messageCount":null}})}',
+    'bre();',
+  ].join('\n');
+
+  const det = agyBoost.detectAntigravityBoostBackend(nativeWatchFixture);
+  assert.ok(det.metadata.nativeStatus, '0.0.877 native status watch must be detected');
+  const patched = agyBoost.patchAntigravityBoostBackend(nativeWatchFixture);
+  checkSyntax(patched.source, 'commonjs');
+
+  // Prepare Desktop WAL conversation_summaries.db + transcript files
+  const summaryDbPath = path.join(deskRoot, 'conversation_summaries.db');
+  const writerDb = new DatabaseSync(summaryDbPath);
+  writerDb.exec('PRAGMA journal_mode = WAL;');
+  writerDb.exec('CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT, preview TEXT, step_count INTEGER, workspace_uris TEXT, parent_conversation_id TEXT, nesting_depth INTEGER, status TEXT, not_fully_idle INTEGER, last_modified_time INTEGER, last_user_input_time INTEGER);');
+
+  const writeSessionFiles = (id, tailJsonl) => {
+    fs.mkdirSync(path.join(deskRoot, 'conversations'), { recursive: true });
+    fs.writeFileSync(path.join(deskRoot, 'conversations', `${id}.db`), '');
+    const logDir = path.join(deskRoot, 'brain', id, '.system_generated', 'logs');
+    fs.mkdirSync(logDir, { recursive: true });
+    const logPath = path.join(logDir, 'transcript.jsonl');
+    fs.writeFileSync(logPath, tailJsonl.map(x => JSON.stringify(x)).join('\n') + '\n');
+    return logPath;
+  };
+
+  const now = Date.now();
+  const sIdleTail = 'desk-idle-with-tool-tail';
+  const sActive = 'desk-genuinely-running';
+  const sCancelled = 'desk-cancelled-tail';
+  const sErrMsg = 'desk-error-message-tail';
+
+  writeSessionFiles(sIdleTail, [
+    { type: 'USER_INPUT', created_at: new Date(now - 2000).toISOString(), content: 'hi' },
+    { type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'run_command' }], content: 'finished' },
+  ]);
+  writeSessionFiles(sActive, [
+    { type: 'USER_INPUT', created_at: new Date(now - 2000).toISOString(), content: 'working' },
+    { type: 'PLANNER_RESPONSE', status: 'DONE', tool_calls: [{ name: 'run_command' }], content: 'running' },
+  ]);
+  writeSessionFiles(sCancelled, [
+    { type: 'USER_INPUT', created_at: new Date(now - 2000).toISOString(), content: 'stop' },
+    { type: 'PLANNER_RESPONSE', status: 'CANCELLED', content: 'stopped' },
+  ]);
+  writeSessionFiles(sErrMsg, [
+    { type: 'USER_INPUT', created_at: new Date(now - 2000).toISOString(), content: 'fail' },
+    { type: 'ERROR_MESSAGE', content: 'boom' },
+  ]);
+
+  const upsert = writerDb.prepare(
+    'INSERT OR REPLACE INTO conversation_summaries VALUES (?,?,?,?,?,?,?,?,?,?,?)'
+  );
+  const wsUri = JSON.stringify([workdir]);
+  upsert.run(sIdleTail, 'Stopped With Tool Tail', 'done', 2, wsUri, null, 0, 'CASCADE_RUN_STATUS_RUNNING', 1, now - 500, now - 2000);
+  upsert.run(sActive, 'Genuinely Running', 'working', 2, wsUri, null, 0, 'CASCADE_RUN_STATUS_RUNNING', 1, now - 500, now - 2000);
+  upsert.run(sCancelled, 'Cancelled Tail', 'stopped', 2, wsUri, null, 0, 'CASCADE_RUN_STATUS_RUNNING', 0, now - 500, now - 2000);
+  upsert.run(sErrMsg, 'Error Message Tail', 'err', 2, wsUri, null, 0, 'CASCADE_RUN_STATUS_RUNNING', 0, now - 500, now - 2000);
+
+  let fakeNow = now;
+  const g = {
+    require,
+    process,
+    Buffer,
+    console,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
+    Date: class extends Date {
+      constructor(...a) { super(...(a.length ? a : [fakeNow])); }
+      static now() { return fakeNow; }
+    },
+    path,
+    mockHome: tmp,
+    uXr: /^\n\u26A0 ([^\n]+)\n$/,
+    lc: v => (typeof v === 'string' ? v : v?.text || ''),
+    N7r: (_a, b) => ({ owed: '', show: b }),
+    i2: () => null,
+    Va: () => null,
+    Tl: () => true,
+  };
+  g.globalThis = g;
+  const ctx = vm.createContext(g);
+  vm.runInContext(`${patched.source}\nglobalThis.__tbe = tbe; globalThis.__Bhs = Bhs; globalThis.__i_n = i_n;`, ctx);
+
+  // Direct tail classifier checks
+  assert.equal(ctx.__Bhs({ type: 'ERROR_MESSAGE', content: 'boom' }), 'idle');
+  assert.equal(ctx.__Bhs({ type: 'PLANNER_RESPONSE', status: 'CANCELLED' }), 'idle');
+  assert.equal(ctx.__Bhs({ type: 'PLANNER_RESPONSE', status: 'FAILED' }), 'idle');
+  assert.equal(ctx.__Bhs({ type: 'PLANNER_RESPONSE', status: 'ERROR' }), 'idle');
+  assert.equal(ctx.__Bhs({ type: 'GENERIC', status: 'CANCELLED' }), 'idle');
+
+  const list1 = Object.fromEntries(ctx.__tbe(workdir, { home: tmp }).map(x => [x.sessionId, x]));
+  assert.equal(list1[sIdleTail].running, true, 'while SQLite says RUNNING, tool_calls tail is running');
+  assert.equal(list1[sActive].running, true);
+  assert.equal(list1[sCancelled].running, false, 'CANCELLED planner tail must be idle immediately');
+  assert.equal(list1[sErrMsg].running, false, 'ERROR_MESSAGE tail must be idle immediately');
+
+  // Capture NTFS-frozen signature BEFORE mutating SQLite WAL!
+  const origOil = g.oil;
+  const frozenSig = origOil(summaryDbPath);
+  g.oil = p => (p === summaryDbPath ? frozenSig : origOil(p));
+
+  // Now simulate Desktop stopping sIdleTail in WAL DB WITHOUT checkpointing and WITHOUT touching transcript mtime
+  fakeNow += 100;
+  upsert.run(sIdleTail, 'Stopped With Tool Tail', 'done', 2, wsUri, null, 0, 'CASCADE_RUN_STATUS_IDLE', 0, fakeNow, now - 2000);
+  // Within 2000ms WAL TTL, frozen signature hits short cache and still shows previous RUNNING state
+  const listCached = Object.fromEntries(ctx.__tbe(workdir, { home: tmp }).map(x => [x.sessionId, x]));
+  assert.equal(listCached[sIdleTail].running, true, 'within 2000ms WAL TTL, frozen signature hits short cache');
+  // Once >= 2000ms WAL TTL expires, cache MUST re-read SQLite WAL even when NTFS signature stayed identical
+  fakeNow += 2000;
+  const list2 = Object.fromEntries(ctx.__tbe(workdir, { home: tmp }).map(x => [x.sessionId, x]));
+  assert.equal(list2[sIdleTail].running, false, 'CASCADE_RUN_STATUS_IDLE + !notFullyIdle must immediately mark stopped Desktop session idle even with PLANNER_RESPONSE tool_calls tail');
+  assert.equal(list2[sActive].running, true, 'genuinely running session must stay running: true');
+  writerDb.close();
+
+  // Fail-closed: changing tbe tail check anchor throws structure-mismatch
+  const driftedAnchor = nativeWatchFixture.replace('["tailState"]==="running"', '["tailState"]==="busy"');
+  assert.throws(
+    () => agyBoost.detectAntigravityBoostBackend(driftedAnchor),
+    err => err.code === 'antigravity-boost-structure-mismatch'
+  );
+  // Fail-closed: altering Bhs/tbe semantics without breaking regex throws unverified-structure
+  const driftedFingerprint = nativeWatchFixture.replace('return a2["type"]==="USER_INPUT"', 'a2["_x"]=1;return a2["type"]==="USER_INPUT"');
+  assert.throws(
+    () => agyBoost.detectAntigravityBoostBackend(driftedFingerprint),
+    err => err.code === 'antigravity-boost-unverified-structure'
+  );
+});
+
+test('0.0.877 bundled-manager detects ABI 266, kit 4.8.7, and verifies Mira.exe fuse', t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-877-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -192,7 +371,7 @@ test('0.0.877 bundled-manager detects ABI 266, kit 4.8.6, and verifies Mira.exe 
 
   const mgr = createBundledManager({ home: tmp });
   assert.ok(mgr);
-  assert.equal(KIT_VERSION, '4.8.6');
+  assert.equal(KIT_VERSION, '4.8.7');
   assert.equal(mgr.metadata().version, '0.0.877');
   assert.equal(mgr.metadata().abi, 266);
   assert.deepEqual(readArchiveFuse(resolveExecutable(resDir)), { embeddedAsarIntegrityValidation: false });

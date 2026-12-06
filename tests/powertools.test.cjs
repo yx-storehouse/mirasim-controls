@@ -516,3 +516,285 @@ test('powertools 4.8.3 resolves nativeSessionId, aligns bufferedTail/stream buck
   assert.equal(clLive.totalTokens, 10050 + 36);
   assert.ok(bankedIds.includes('fd8eadde'), 'traffic fallback must pass mirasimSessionId to bankRunningDirectTurns');
 });
+
+test('powertools 4.8.7 quantizes fromMs for traffic cache, throttles bankRunningDirectTurns, deduplicates in-flight sessionLive, and gates frontend polling', async (t) => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mirasim-pt-487-'));
+  t.after(() => fs.rmSync(tmpHome, { recursive: true, force: true }));
+
+  let fakeNow = Date.UTC(2026, 11, 7, 10, 0, 15);
+  class FakeDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [fakeNow])); }
+    static now() { return fakeNow; }
+  }
+  const fakeOs = { ...os, homedir: () => tmpHome };
+  const fakeProcess = { ...process, env: { ...process.env, MIRASIM_HOME: '', ANTIGRAVITY_APP_DATA_DIR: '' } };
+  const customRequire = id => (id === 'node:os' ? fakeOs : require(id));
+  const code = ptBackend.buildBackendRuntime() + '\nmodule.exports = __mirasimPowertoolsRpc;';
+  const mod = { exports: null };
+  vm.runInNewContext(code, {
+    require: customRequire,
+    module: mod,
+    exports: mod.exports,
+    process: fakeProcess,
+    Buffer,
+    console,
+    Map,
+    Set,
+    Date: FakeDate,
+    Math,
+    Number,
+    String,
+    Object,
+    Array,
+    Error,
+    Promise,
+    BigInt,
+    JSON,
+    RegExp,
+    setImmediate,
+  });
+  const rpc = mod.exports;
+
+  let bankSingleCalls = 0;
+  let bankAllCalls = 0;
+  let curPhase = 'streaming';
+  let trafficDeferred = null;
+  const trafficFromMsLog = [];
+  const callRows = [
+    {
+      callId: 'older-boundary',
+      ts: fakeNow - 30 * 86400e3 - 1000, // inside quantized 86400e3 day bucket, BEFORE exactFromMs
+      agent: 'claude',
+      sessionId: 'sess-487',
+      model: 'claude-opus-5-5',
+      status: 200,
+      durationMs: 1000,
+      usage: 'metered',
+      input: 100,
+      output: 10,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
+    {
+      callId: 'in-window',
+      ts: fakeNow - 10000,
+      agent: 'claude',
+      sessionId: 'sess-487',
+      model: 'claude-opus-5-5',
+      status: 200,
+      durationMs: 2000,
+      usage: 'metered',
+      input: 200,
+      output: 80,
+      cacheRead: 0,
+      cacheWrite: 0,
+    },
+  ];
+
+  const runRpc = (action, params = {}) => new Promise((resolve, reject) => {
+    const fakeClient = {
+      client: {
+        send: frame => {
+          if (frame.type !== 'powertoolsReply') return;
+          if (frame.ok) resolve(frame.data);
+          else reject(new Error(frame.error));
+        },
+      },
+    };
+    const fakeServer = {
+      host: {
+        bankRunningDirectTurns(ids) {
+          if (ids) bankSingleCalls++;
+          else bankAllCalls++;
+        },
+        snapByKey: new Map([['claude:sess-487', { snap: { phase: curPhase } }]]),
+        codexQuestions: new Set(),
+        inFlightModelCalls: () => [],
+        loom: { io: { getSnapshot: () => null } },
+      },
+    };
+    const fakeDeps = {
+      traffic: () => ({
+        async calls(opts) {
+          trafficFromMsLog.push(opts.fromMs);
+          if (trafficDeferred) await trafficDeferred;
+          return { rows: callRows, nextCursor: null };
+        },
+      }),
+      userIdOf: () => 'usr-1',
+    };
+    rpc(fakeServer, fakeClient, { type: 'powertoolsRpc', reqId: 'req-487', action, params }, fakeDeps);
+  });
+
+  // 1. Concurrent sessionLive requests for the same sessionKey coalesce into 1 traffic scan,
+  //    pass quantized fromMs (UTC day), and exclude rows older than exactFromMs.
+  let releaseTraffic;
+  trafficDeferred = new Promise(r => { releaseTraffic = r; });
+  const pA = runRpc('sessionLive', { sessionKey: 'claude:sess-487', agent: 'claude' });
+  const pB = runRpc('sessionLive', { sessionKey: 'claude:sess-487', agent: 'claude' });
+  releaseTraffic();
+  const [resA, resB] = await Promise.all([pA, pB]);
+  trafficDeferred = null;
+  assert.equal(trafficFromMsLog.length, 1, 'concurrent identical sessionLive calls must share one in-flight scan');
+  assert.equal(resA.totalTokens, 280, 'rows older than exactFromMs must still be filtered out');
+  assert.equal(resA.recentSpeedSeries.length, 1);
+  assert.equal(resB.totalTokens, 280);
+  assert.equal(bankSingleCalls, 1, 'first poll banks once');
+
+  // 2. Active poll within 8000ms cooldown reuses quantized fromMs and skips redundant bankRunningDirectTurns
+  fakeNow += 2000;
+  await runRpc('sessionLive', { sessionKey: 'claude:sess-487', agent: 'claude' });
+  assert.equal(trafficFromMsLog[1], trafficFromMsLog[0], 'sessionLive fromMs must quantize to identical day bucket');
+  assert.equal(bankSingleCalls, 1, 'bankRunningDirectTurns must skip inside 8s cooldown');
+
+  // 3. Settled transition (streaming -> null) flushes bankRunningDirectTurns immediately even before 8s cooldown
+  fakeNow += 1000;
+  curPhase = null;
+  await runRpc('sessionLive', { sessionKey: 'claude:sess-487', agent: 'claude' });
+  assert.equal(bankSingleCalls, 2, 'transition from streaming to idle must flush bankRunningDirectTurns immediately');
+
+  // 4. Subsequent idle polls must NOT keep calling bankRunningDirectTurns
+  fakeNow += 15000;
+  await runRpc('sessionLive', { sessionKey: 'claude:sess-487', agent: 'claude' });
+  assert.equal(bankSingleCalls, 2, 'settled idle session must not re-bank repeatedly');
+
+  // 5. Overview throttles global bankRunningDirectTurns() to >=5s and quantizes fromMs to 60s
+  await runRpc('overview', { range: '24h', agentFilter: 'all' });
+  fakeNow += 2000;
+  await runRpc('overview', { range: '24h', agentFilter: 'all' });
+  assert.equal(bankAllCalls, 1, 'overview bankRunningDirectTurns() must throttle within 5s');
+  assert.equal(trafficFromMsLog[trafficFromMsLog.length - 1], trafficFromMsLog[trafficFromMsLog.length - 2], 'overview fromMs must quantize to 60s bucket');
+
+  // 6. Frontend MirasimPowertoolsBusV1 + MirasimPowertoolsComposerV1 offline / hidden-pane / in-flight guards
+  const patchedFe = ptFrontend.patchPowertoolsFrontend(syntheticFrontendSource(), {
+    symbols: { REACT: 'd', JSX: 't', CONTEXT: 'Ue', REQUEST: 'at' },
+    routeFunction: 'Oke',
+  });
+  checkSyntax(patchedFe.source, 'module');
+  const busStart = patchedFe.source.indexOf('const MirasimPowertoolsBusV1');
+  const okeIdx = patchedFe.source.indexOf('\nfunction Oke(');
+  assert.ok(busStart >= 0 && okeIdx > busStart);
+
+  // Extract runtime helpers + MirasimPowertoolsBusV1 + MirasimPowertoolsComposerV1 cleanly before synthetic route/Composer
+  const evalCode = patchedFe.source.slice(busStart, okeIdx)
+    + '\nreturn { MirasimPowertoolsBusV1, MirasimPowertoolsComposerV1 };';
+
+  let reqCalls = 0;
+  let pendingRpcResolve = null;
+  const intervals = [];
+  let hiddenFlag = false;
+  let paneHiddenFlag = false;
+  const connListeners = new Set();
+  const docListeners = new Map();
+  let observerCb = null;
+  let observerDisconnected = false;
+
+  const fakeClient = {
+    connected: false,
+    onConnection: fn => { connListeners.add(fn); return () => connListeners.delete(fn); },
+  };
+  let effectRuns = [];
+  const fakeReact = {
+    useId: () => 'own-1',
+    useState: init => [typeof init === 'function' ? init() : init, () => {}],
+    useRef: v => ({ current: v }),
+    useMemo: fn => fn(),
+    useEffect: (fn) => { effectRuns.push(fn); },
+    useCallback: fn => fn,
+  };
+  const fakeDocument = {
+    get hidden() { return hiddenFlag; },
+    addEventListener: (ev, fn) => docListeners.set(ev, fn),
+    removeEventListener: (ev) => docListeners.delete(ev),
+    body: { appendChild: () => {} },
+    head: { appendChild: () => {} },
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', style: {}, addEventListener: () => {} }),
+  };
+  const fakeTile = {
+    closest: sel => (sel === '[data-tile-key]' ? fakeTile : (paneHiddenFlag && sel.includes('[data-pane-hidden]') ? {} : null)),
+  };
+  const fakeComposerRef = {
+    current: {
+      closest: sel => {
+        if (sel === '[data-tile-key]') return fakeTile;
+        return paneHiddenFlag && sel.includes('[data-pane-hidden]') ? fakeTile : null;
+      },
+    },
+  };
+
+  const sandboxMod = new Function(
+    'd', 't', 'Ue', 'at', 'ys', 'document', 'window', 'navigator', 'MutationObserver', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance',
+    evalCode
+  );
+  const exportsFe = sandboxMod(
+    fakeReact,
+    { jsx: () => null, jsxs: () => null },
+    () => ({ session: { client: fakeClient } }),
+    () => {
+      reqCalls++;
+      return new Promise(r => { pendingRpcResolve = r; });
+    },
+    { createPortal: v => v },
+    fakeDocument,
+    { addEventListener: () => {}, removeEventListener: () => {}, innerWidth: 1280, innerHeight: 800, matchMedia: () => ({ matches: false, addEventListener: () => {} }) },
+    { language: 'en-US' },
+    class { constructor(cb) { observerCb = cb; } observe() {} disconnect() { observerDisconnected = true; } },
+    (fn, ms) => { const entry = { fn, ms, cleared: false }; intervals.push(entry); return entry; },
+    entry => { if (entry) entry.cleared = true; },
+    () => 1,
+    () => {},
+    () => 1,
+    () => {},
+    { now: () => 0 }
+  );
+
+  // Offline rpc rejects immediately without touching REQUEST
+  await assert.rejects(
+    () => exportsFe.MirasimPowertoolsBusV1.rpc(fakeClient, 'sessionLive', { sessionKey: 'claude:sess-487' }),
+    /offline/
+  );
+  assert.equal(reqCalls, 0);
+
+  // Mount composer polling effect while pane is parked/hidden -> skips RPC and uses 4000ms busy interval
+  fakeClient.connected = true;
+  paneHiddenFlag = true;
+  exportsFe.MirasimPowertoolsComposerV1({ composerRef: fakeComposerRef, sessionKey: 'claude:sess-487', agent: 'claude', busy: true, sending: false, gauge: null });
+  const pollEffect = effectRuns.find(fn => String(fn).includes('sessionLive'));
+  assert.ok(pollEffect, 'polling useEffect must exist');
+  const pollCleanup = pollEffect();
+  assert.equal(intervals[0].ms, 4000);
+  assert.equal(reqCalls, 0, 'hidden pane must not send RPC on mount');
+
+  intervals[0].fn();
+  assert.equal(reqCalls, 0, 'hidden pane must skip interval tick');
+
+  // Document hidden must also skip even if pane attribute cleared
+  paneHiddenFlag = false;
+  hiddenFlag = true;
+  intervals[0].fn();
+  assert.equal(reqCalls, 0, 'document.hidden must skip interval tick');
+
+  // Becoming visible triggers wake poll; overlapping tick while inFlight must be suppressed
+  hiddenFlag = false;
+  docListeners.get('visibilitychange')();
+  assert.equal(reqCalls, 1, 'becoming visible wakes polling immediately');
+  intervals[0].fn();
+  assert.equal(reqCalls, 1, 'inFlight guard prevents overlapping sessionLive RPCs');
+
+  // Resolve in-flight RPC -> subsequent wake when offline skips, wake on reconnect fires once
+  pendingRpcResolve({ sessionKey: 'claude:sess-487', agent: 'claude' });
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  fakeClient.connected = false;
+  intervals[0].fn();
+  assert.equal(reqCalls, 1, 'disconnected client skips polling');
+  fakeClient.connected = true;
+  for (const cb of connListeners) cb(true);
+  assert.equal(reqCalls, 2, 'reconnect listener triggers fresh poll once connected');
+  observerCb?.();
+  assert.equal(reqCalls, 2, 'MutationObserver wake also respects inFlight guard');
+
+  pollCleanup();
+  assert.equal(intervals[0].cleared, true);
+  assert.equal(observerDisconnected, true);
+});
