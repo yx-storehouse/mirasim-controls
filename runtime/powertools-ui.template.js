@@ -384,11 +384,50 @@ function mptResolveBeamRgba(paletteKey, mode) {
   return entry.rgba || MIRASIM_POWERTOOLS_PALETTES.gemini.rgba;
 }
 
-function mptInitBeamGl(canvas) {
+const MPT_SOFTWARE_GL_RE = /(?:^|[^a-z0-9])(?:swiftshader|llvmpipe|softpipe|warp|lavapipe)(?:$|[^a-z0-9])|software\s+rasterizer|mesa\s+offscreen|chromium\s+cpu|microsoft\s+basic\s+render(?:\s+driver)?|google\s+swiftshader/i;
+let mptBeamSoftwareGlDetected = false;
+
+function mptIsSoftwareWebGl(gl) {
+  if (!gl || typeof gl.getParameter !== "function") return false;
   try {
-    const gl = canvas.getContext?.("webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: true })
-      || canvas.getContext?.("experimental-webgl", { alpha: true, antialias: false, premultipliedAlpha: true, depth: false, stencil: false, preserveDrawingBuffer: true });
+    const parts = [];
+    const renderer = gl.getParameter(gl.RENDERER);
+    if (typeof renderer === "string" && renderer) parts.push(renderer);
+    const vendor = gl.getParameter(gl.VENDOR);
+    if (typeof vendor === "string" && vendor) parts.push(vendor);
+    const dbg = gl.getExtension?.("WEBGL_debug_renderer_info");
+    if (dbg) {
+      const unmaskedRenderer = gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+      if (typeof unmaskedRenderer === "string" && unmaskedRenderer) parts.push(unmaskedRenderer);
+      const unmaskedVendor = gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+      if (typeof unmaskedVendor === "string" && unmaskedVendor) parts.push(unmaskedVendor);
+    }
+    return parts.length > 0 && MPT_SOFTWARE_GL_RE.test(parts.join(" | "));
+  } catch {
+    return false;
+  }
+}
+
+function mptInitBeamGl(canvas) {
+  if (mptBeamSoftwareGlDetected) return null;
+  try {
+    const ctxAttrs = {
+      alpha: true,
+      antialias: false,
+      premultipliedAlpha: true,
+      depth: false,
+      stencil: false,
+      preserveDrawingBuffer: false,
+      failIfMajorPerformanceCaveat: true,
+    };
+    const gl = canvas.getContext?.("webgl", ctxAttrs)
+      || canvas.getContext?.("experimental-webgl", ctxAttrs);
     if (!gl) return null;
+    if (mptIsSoftwareWebGl(gl)) {
+      mptBeamSoftwareGlDetected = true;
+      try { gl.getExtension?.("WEBGL_lose_context")?.loseContext?.(); } catch {}
+      return null;
+    }
     const compile = (type, src) => {
       const sh = gl.createShader(type);
       gl.shaderSource(sh, src);
@@ -398,14 +437,23 @@ function mptInitBeamGl(canvas) {
     };
     const vs = compile(gl.VERTEX_SHADER, MPT_BEAM_VERT_SRC);
     const fs = compile(gl.FRAGMENT_SHADER, MPT_BEAM_FRAG_SRC);
-    if (!vs || !fs) { if (vs) gl.deleteShader(vs); if (fs) gl.deleteShader(fs); return null; }
+    if (!vs || !fs) {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+      try { gl.getExtension?.("WEBGL_lose_context")?.loseContext?.(); } catch {}
+      return null;
+    }
     const prog = gl.createProgram();
     gl.attachShader(prog, vs);
     gl.attachShader(prog, fs);
     gl.linkProgram(prog);
     gl.deleteShader(vs);
     gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { gl.deleteProgram(prog); return null; }
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      gl.deleteProgram(prog);
+      try { gl.getExtension?.("WEBGL_lose_context")?.loseContext?.(); } catch {}
+      return null;
+    }
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -428,13 +476,13 @@ function mptInitBeamGl(canvas) {
 }
 
 function mirasimPowertoolsEnsureStyle() {
-  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v5")) return;
-  for (const oldId of ["mirasim-powertools-style-v1", "mirasim-powertools-style-v3"]) {
+  if (typeof document === "undefined" || document.getElementById("mirasim-powertools-style-v6")) return;
+  for (const oldId of ["mirasim-powertools-style-v1", "mirasim-powertools-style-v3", "mirasim-powertools-style-v5"]) {
     const old = document.getElementById(oldId);
     if (old) old.remove();
   }
   const style = document.createElement("style");
-  style.id = "mirasim-powertools-style-v5";
+  style.id = "mirasim-powertools-style-v6";
   style.textContent = `
 @keyframes mpt-beam-dash {
   from { stroke-dashoffset: 100; }
@@ -473,6 +521,16 @@ function mirasimPowertoolsEnsureStyle() {
 }
 .mpt-beam-breathe {
   animation: mpt-beam-breathe 2.4s ease-in-out infinite;
+}
+[data-pane-hidden] .mpt-beam-stroke,
+[data-pane-hidden] .mpt-beam-breathe,
+.pane-parked .mpt-beam-stroke,
+.pane-parked .mpt-beam-breathe,
+[inert] .mpt-beam-stroke,
+[inert] .mpt-beam-breathe,
+[hidden] .mpt-beam-stroke,
+[hidden] .mpt-beam-breathe {
+  animation-play-state: paused !important;
 }
 .mpt-awaiting-badge {
   display: inline-flex;
@@ -1733,7 +1791,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
   const jsx = __JSX__;
   const canvasRef = React.useRef(null);
   const [box, setBox] = React.useState(null);
-  const [fallback, setFallback] = React.useState(false);
+  const [fallback, setFallback] = React.useState("");
   const [everActive, setEverActive] = React.useState(Boolean(active));
   const gradId = React.useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const speedScale = Math.max(0.4, Math.min(2.0, (Number(speed) || 100) / 100));
@@ -1749,6 +1807,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
     glState: null,
     glCanvas: null,
     glFailed: false,
+    severeStreak: 0,
     active: false,
     mode: "running",
     box: null,
@@ -1801,22 +1860,42 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
     if (st.glState && (st.glCanvas !== canvas || st.glState.gl.isContextLost?.())) {
       mptReleaseBeamGl(st, true);
     }
-    if (!st.glState && !st.glFailed) {
-      const glState = mptInitBeamGl(canvas);
-      if (glState) {
-        st.glState = glState;
-        st.glCanvas = canvas;
-      } else {
-        st.glFailed = true;
-        setFallback(true);
-        return;
+    const ensureGl = () => {
+      if (st.glState && (st.glCanvas !== canvas || st.glState.gl.isContextLost?.())) {
+        mptReleaseBeamGl(st, true);
       }
-    }
-    if (!st.glState) return;
+      if (!st.glState && !st.glFailed) {
+        const glState = mptInitBeamGl(canvas);
+        if (glState) {
+          st.glState = glState;
+          st.glCanvas = canvas;
+        } else {
+          st.glFailed = true;
+          setFallback(mptBeamSoftwareGlDetected ? "software" : "unavailable");
+          return false;
+        }
+      }
+      return Boolean(st.glState);
+    };
 
     const BLUR_FRAME_MS = 50;
-    const isVisible = () => typeof document === "undefined" || !document.hidden;
+    const SEVERE_DRAW_MS = 25;
+    const PANE_HIDDEN_SEL = "[data-pane-hidden], .pane-parked, [inert], [hidden]";
+    let inViewport = true;
+    const isVisible = () => {
+      if (typeof document !== "undefined" && document.hidden) return false;
+      if (!inViewport) return false;
+      const target = composerRef?.current || canvas.parentElement || null;
+      if (target) {
+        if (target.isConnected === false) return false;
+        if (target.closest?.(PANE_HIDDEN_SEL)) return false;
+      } else if (canvas.isConnected === false) {
+        return false;
+      }
+      return true;
+    };
     const isFocused = () => typeof document === "undefined" || document.hasFocus?.() !== false;
+    const perfNow = () => (typeof performance !== "undefined" && typeof performance.now === "function" ? performance.now() : Date.now());
     const clearScheduled = () => {
       if (st.raf) { try { cancelAnimationFrame(st.raf); } catch {} st.raf = 0; }
       if (st.timer) { clearTimeout(st.timer); st.timer = 0; }
@@ -1844,9 +1923,10 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
     const drawFrame = now => {
       st.raf = 0;
       if (!isVisible()) { st.lastTs = 0; return; }
-      const rawDt = st.lastTs ? (now - st.lastTs) / 1000 : 0.016;
+      const ts = Number.isFinite(now) ? now : perfNow();
+      const rawDt = st.lastTs ? (ts - st.lastTs) / 1000 : 0.016;
       const dt = Math.min(0.1, Math.max(0.001, rawDt));
-      st.lastTs = now;
+      st.lastTs = ts;
       if (st.active) st.fade = Math.min(1, st.fade + dt / 0.32);
       else st.fade = Math.max(0, st.fade - dt / 0.55);
       const isAwaitingMode = st.mode === "awaiting";
@@ -1860,14 +1940,16 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
         mptReleaseBeamGl(st, false);
         st.glFailed = true;
         st.lastTs = 0;
-        setFallback(true);
+        setFallback("context-lost");
         return;
       }
-      const dpr = Math.min(2, Math.max(1, globalThis.devicePixelRatio || 1));
+      const rawDpr = (typeof window !== "undefined" && window?.devicePixelRatio) || globalThis.devicePixelRatio || 1;
+      const dpr = Math.min(2, Math.max(1, rawDpr));
       const cssW = curBox.w + pad * 2;
       const cssH = curBox.h + pad * 2;
       const pxW = Math.max(1, Math.round(cssW * dpr));
       const pxH = Math.max(1, Math.round(cssH * dpr));
+      const tDrawStart = perfNow();
       if (canvas.width !== pxW || canvas.height !== pxH) {
         canvas.width = pxW;
         canvas.height = pxH;
@@ -1882,7 +1964,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
         return;
       }
       const isDark = mptIsDarkMode();
-      if (!count || lastDark !== isDark || lastPalKey !== st.paletteKey || lastMode !== st.mode || (st.paletteKey === "accent" && st.mode !== "awaiting" && now - paletteAt >= 500)) {
+      if (!count || lastDark !== isDark || lastPalKey !== st.paletteKey || lastMode !== st.mode || (st.paletteKey === "accent" && st.mode !== "awaiting" && ts - paletteAt >= 500)) {
         const colors = mptResolveBeamRgba(st.paletteKey, st.mode);
         count = Math.min(8, colors.length);
         for (let i = 0; i < count; i++) {
@@ -1892,7 +1974,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
         lastDark = isDark;
         lastPalKey = st.paletteKey;
         lastMode = st.mode;
-        paletteAt = now;
+        paletteAt = ts;
       }
       const easedFade = st.fade * st.fade * (3 - 2 * st.fade);
       gl.useProgram(glState.prog);
@@ -1913,6 +1995,19 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const drawMs = perfNow() - tDrawStart;
+      if (drawMs >= SEVERE_DRAW_MS) {
+        st.severeStreak += 2;
+        if (st.severeStreak >= 12) {
+          mptReleaseBeamGl(st, true);
+          st.glFailed = true;
+          st.lastTs = 0;
+          setFallback("slow");
+          return;
+        }
+      } else if (st.severeStreak > 0) {
+        st.severeStreak -= 1;
+      }
       if (st.active || st.fade > 0.001) scheduleNext();
       else st.lastTs = 0;
     };
@@ -1920,15 +2015,53 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
     const pause = () => { clearScheduled(); st.lastTs = 0; };
     const wake = () => {
       if (!isVisible()) { pause(); return; }
-      if (st.active || st.fade > 0.001) scheduleNext();
+      if (!(st.active || st.fade > 0.001)) return;
+      if (!ensureGl()) return;
+      scheduleNext();
     };
     const onContextLost = e => {
       e?.preventDefault?.();
       pause();
       mptReleaseBeamGl(st, false);
       st.glFailed = true;
-      setFallback(true);
+      setFallback("context-lost");
     };
+    const obsTarget = composerRef?.current || canvas.parentElement || null;
+    let paneObserver = null;
+    if (obsTarget && typeof MutationObserver === "function") {
+      const nodes = new Set();
+      const tile = obsTarget.closest?.("[data-tile-key]") || null;
+      if (tile) nodes.add(tile);
+      let cur = obsTarget;
+      for (let i = 0; cur && i < 8; i++, cur = cur.parentElement) {
+        nodes.add(cur);
+        if (typeof document !== "undefined" && cur === document.body) break;
+      }
+      if (nodes.size > 0) {
+        paneObserver = new MutationObserver(() => wake());
+        for (const n of nodes) {
+          try { paneObserver.observe(n, { attributes: true, attributeFilter: ["data-pane-hidden", "class", "inert", "hidden"] }); } catch {}
+        }
+      }
+    }
+    let io = null;
+    if (obsTarget && typeof IntersectionObserver === "function") {
+      try {
+        io = new IntersectionObserver(entries => {
+          const entry = entries && entries[entries.length - 1];
+          if (!entry) return;
+          const next = entry.isIntersecting !== false;
+          if (next !== inViewport) {
+            inViewport = next;
+            if (next) wake();
+            else pause();
+          }
+        }, { threshold: 0 });
+        io.observe(obsTarget);
+      } catch {
+        io = null;
+      }
+    }
     wake();
     const win = globalThis.window || globalThis;
     canvas.addEventListener?.("webglcontextlost", onContextLost, false);
@@ -1941,6 +2074,8 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
       document.removeEventListener?.("visibilitychange", wake);
       win?.removeEventListener?.("focus", wake);
       win?.removeEventListener?.("blur", wake);
+      try { paneObserver?.disconnect(); } catch {}
+      try { io?.disconnect(); } catch {}
     };
   }, [box, everActive, fallback, active, effMode, paletteKey, speedScale, hostEl]);
 
@@ -1984,6 +2119,7 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
       className: "mpt-beam-svg",
       "data-testid": "mirasim-composer-working-beam",
       "data-beam-engine": "svg",
+      "data-beam-fallback": typeof fallback === "string" ? fallback : "unavailable",
       "data-beam-mode": effMode,
       "data-beam-active": "true",
       viewBox: `0 0 ${vw} ${vh}`,
@@ -2007,10 +2143,10 @@ function MirasimPowertoolsBeamV1({ composerRef, active, mode = "running", palett
           x: pad, y: pad, width: box.w, height: box.h, rx: box.r, ry: box.r,
           pathLength: 100,
           stroke: `url(#mpt-bg-${gradId})`,
-          strokeWidth: 5.5,
+          strokeWidth: 5,
           strokeLinecap: "round",
           strokeDasharray: isAwaitSvg ? undefined : "38 62",
-          style: { opacity: 0.44, filter: "blur(4px)" },
+          style: { opacity: 0.22 },
         }),
         jsx.jsx("rect", {
           className: isAwaitSvg ? "mpt-beam-breathe" : "mpt-beam-stroke",
@@ -3762,7 +3898,7 @@ function MirasimPowertoolsComposerV1({ composerRef, sessionKey, agent, busy, sen
 
   return jsx.jsxs("div", {
     className: "mpt-composer-group",
-    "data-mirasim-powertools": "v6",
+    "data-mirasim-powertools": "v7",
     children: [
       jsx.jsx(MirasimPowertoolsBeamV1, {
         composerRef,

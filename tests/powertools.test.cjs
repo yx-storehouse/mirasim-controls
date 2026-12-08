@@ -798,3 +798,353 @@ test('powertools 4.8.7 quantizes fromMs for traffic cache, throttles bankRunning
   assert.equal(intervals[0].cleared, true);
   assert.equal(observerDisconnected, true);
 });
+
+test('4.8.9: beam rejects software WebGL, uses blur-free SVG fallback, keeps uncapped native FPS on GPU, pauses hidden panes, and trips severe-stall fuse', () => {
+  const patchedFe = ptFrontend.patchPowertoolsFrontend(syntheticFrontendSource(), {
+    symbols: { REACT: 'd', JSX: 't', CONTEXT: 'Ue', REQUEST: 'at' },
+    routeFunction: 'Oke',
+  });
+  checkSyntax(patchedFe.source, 'module');
+  const busStart = patchedFe.source.indexOf('const MirasimPowertoolsBusV1');
+  const okeIdx = patchedFe.source.indexOf('\nfunction Oke(');
+  assert.ok(busStart >= 0 && okeIdx > busStart);
+  assert.ok(patchedFe.source.includes('data-mirasim-powertools": "v7"') || patchedFe.source.includes('"data-mirasim-powertools": "v7"'));
+  assert.ok(patchedFe.source.includes('mirasim-powertools-style-v6'));
+  assert.ok(patchedFe.source.includes('animation-play-state: paused !important'));
+
+  const evalCode = patchedFe.source.slice(busStart, okeIdx)
+    + '\nreturn { mptIsSoftwareWebGl, mptInitBeamGl, MirasimPowertoolsBeamV1, mirasimPowertoolsEnsureStyle };';
+
+  function makeFakeGl(opts = {}) {
+    const renderer = opts.renderer ?? 'WebKit WebGL';
+    const vendor = opts.vendor ?? 'WebKit';
+    const unmaskedRenderer = opts.unmaskedRenderer ?? 'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)';
+    const unmaskedVendor = opts.unmaskedVendor ?? 'Google Inc. (NVIDIA)';
+    const state = { lost: false, loseCalls: 0, drawCalls: 0, lastDpr: 0, viewport: null };
+    const gl = {
+      RENDERER: 0x1f01,
+      VENDOR: 0x1f00,
+      VERTEX_SHADER: 0x8b31,
+      FRAGMENT_SHADER: 0x8b30,
+      COMPILE_STATUS: 0x8b81,
+      LINK_STATUS: 0x8b82,
+      ARRAY_BUFFER: 0x8892,
+      STATIC_DRAW: 0x88e4,
+      FLOAT: 0x1406,
+      COLOR_BUFFER_BIT: 0x4000,
+      TRIANGLE_STRIP: 0x0005,
+      getParameter: p => {
+        if (p === 0x1f01) return renderer;
+        if (p === 0x1f00) return vendor;
+        if (p === 0x9246) return unmaskedRenderer;
+        if (p === 0x9245) return unmaskedVendor;
+        return null;
+      },
+      getExtension: name => {
+        if (name === 'WEBGL_debug_renderer_info' && opts.debugInfo !== false) {
+          return { UNMASKED_RENDERER_WEBGL: 0x9246, UNMASKED_VENDOR_WEBGL: 0x9245 };
+        }
+        if (name === 'WEBGL_lose_context') {
+          return { loseContext: () => { state.lost = true; state.loseCalls += 1; } };
+        }
+        return null;
+      },
+      isContextLost: () => state.lost,
+      createShader: () => ({}),
+      shaderSource: () => {},
+      compileShader: () => {},
+      getShaderParameter: () => opts.compileFail !== true,
+      deleteShader: () => {},
+      createProgram: () => ({}),
+      attachShader: () => {},
+      linkProgram: () => {},
+      getProgramParameter: () => opts.linkFail !== true,
+      deleteProgram: () => {},
+      createBuffer: () => ({}),
+      bindBuffer: () => {},
+      bufferData: () => {},
+      deleteBuffer: () => {},
+      getAttribLocation: () => 0,
+      enableVertexAttribArray: () => {},
+      vertexAttribPointer: () => {},
+      useProgram: () => {},
+      getUniformLocation: (_p, name) => name,
+      viewport: (x, y, w, h) => { state.viewport = [x, y, w, h]; },
+      clearColor: () => {},
+      clear: () => {},
+      uniform1f: (loc, v) => { if (loc === 'u_dpr') state.lastDpr = v; },
+      uniform2f: () => {},
+      uniform4fv: () => {},
+      uniform1i: () => {},
+      drawArrays: () => {
+        state.drawCalls += 1;
+        if (typeof opts.onDraw === 'function') opts.onDraw();
+      },
+    };
+    return { gl, state };
+  }
+
+  function makeSandbox(overrides = {}) {
+    let states = [];
+    let stateIdx = 0;
+    let refs = [];
+    let refIdx = 0;
+    let effects = [];
+    const jsxFactory = (type, props) => ({ type, props });
+    const fakeReact = {
+      useId: () => 'beam-1',
+      useState: init => {
+        const i = stateIdx++;
+        if (states.length <= i) states.push(typeof init === 'function' ? init() : init);
+        const setVal = v => { states[i] = typeof v === 'function' ? v(states[i]) : v; };
+        return [states[i], setVal];
+      },
+      useRef: init => {
+        const i = refIdx++;
+        if (refs.length <= i) refs.push({ current: init });
+        return refs[i];
+      },
+      useMemo: fn => fn(),
+      useEffect: fn => { effects.push(fn); },
+      useCallback: fn => fn,
+    };
+    const rafQueue = new Map();
+    let rafSeq = 0;
+    let moCb = null;
+    let moDisconnected = false;
+    let ioCb = null;
+    let ioDisconnected = false;
+    const docListeners = new Map();
+    const fakeDocument = overrides.document || {
+      hidden: false,
+      hasFocus: () => true,
+      documentElement: { classList: { contains: () => true }, getAttribute: () => 'dark' },
+      addEventListener: (ev, fn) => docListeners.set(ev, fn),
+      removeEventListener: ev => docListeners.delete(ev),
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '' }),
+      head: { appendChild: () => {} },
+    };
+    const fakeWindow = overrides.window || {
+      devicePixelRatio: 2,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      matchMedia: () => ({ matches: true }),
+    };
+    const fakePerf = overrides.performance || { now: () => 0 };
+    const mod = new Function(
+      'd', 't', 'Ue', 'at', 'ys', 'document', 'window', 'navigator', 'MutationObserver', 'IntersectionObserver', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance',
+      evalCode
+    );
+    const api = mod(
+      fakeReact,
+      { jsx: jsxFactory, jsxs: jsxFactory },
+      () => ({}),
+      () => Promise.resolve({}),
+      { createPortal: v => v },
+      fakeDocument,
+      fakeWindow,
+      { language: 'en-US' },
+      class { constructor(cb) { moCb = cb; } observe() {} disconnect() { moDisconnected = true; } },
+      class { constructor(cb) { ioCb = cb; } observe() {} disconnect() { ioDisconnected = true; } },
+      () => 1,
+      () => {},
+      fn => ({ fn }),
+      () => {},
+      fn => { const id = ++rafSeq; rafQueue.set(id, fn); return id; },
+      id => { rafQueue.delete(id); },
+      fakePerf
+    );
+    return {
+      api,
+      renderBeam: props => {
+        stateIdx = 0;
+        refIdx = 0;
+        effects = [];
+        return api.MirasimPowertoolsBeamV1(props);
+      },
+      getEffects: () => effects,
+      getStates: () => states,
+      getRefs: () => refs,
+      rafQueue,
+      triggerMo: () => moCb?.([]),
+      triggerIo: isIntersecting => ioCb?.([{ isIntersecting }]),
+      isMoDisconnected: () => moDisconnected,
+      isIoDisconnected: () => ioDisconnected,
+    };
+  }
+
+  // 1. Software vs hardware WebGL classification
+  const softRenderers = [
+    'ANGLE (Microsoft, Microsoft Basic Render Driver (0x0000008C) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    'ANGLE (Microsoft, D3D11 WARP, vs_5_0)',
+    'ANGLE (d3d11_warp)',
+    'Google SwiftShader',
+    'ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)',
+    'llvmpipe (LLVM 15.0.7, 256 bits)',
+    'softpipe',
+    'lavapipe',
+    'Mesa Offscreen',
+    'Software Rasterizer',
+  ];
+  for (const unmaskedRenderer of softRenderers) {
+    const sb = makeSandbox();
+    const { gl, state } = makeFakeGl({ unmaskedRenderer });
+    let capturedAttrs = null;
+    const canvas = { getContext: (_kind, attrs) => { capturedAttrs = attrs; return gl; } };
+    assert.equal(sb.api.mptIsSoftwareWebGl(gl), true, `must detect software renderer: ${unmaskedRenderer}`);
+    assert.equal(sb.api.mptInitBeamGl(canvas), null, `must reject software renderer: ${unmaskedRenderer}`);
+    assert.equal(capturedAttrs.failIfMajorPerformanceCaveat, true);
+    assert.equal(capturedAttrs.preserveDrawingBuffer, false);
+    assert.equal(state.loseCalls, 1, 'must release rejected software WebGL context');
+    // Cached process-level detection short-circuits subsequent init attempts without calling getContext
+    let secondCalled = false;
+    assert.equal(sb.api.mptInitBeamGl({ getContext: () => { secondCalled = true; return gl; } }), null);
+    assert.equal(secondCalled, false, 'software WebGL flag must short-circuit repeat getContext calls');
+  }
+
+  for (const unmaskedRenderer of [
+    'ANGLE (NVIDIA, NVIDIA GeForce RTX 5070 (0x00002F04) Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    'ANGLE (Intel, Intel(R) Graphics Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    'ANGLE (AMD, AMD Radeon RX 7900 XTX Direct3D11 vs_5_0 ps_5_0, D3D11)',
+    'ANGLE (Apple, Apple M3 Max, OpenGL 4.1)',
+  ]) {
+    const sb = makeSandbox();
+    const { gl } = makeFakeGl({ unmaskedRenderer });
+    assert.equal(sb.api.mptIsSoftwareWebGl(gl), false, `must allow hardware GPU: ${unmaskedRenderer}`);
+    assert.ok(sb.api.mptInitBeamGl({ getContext: () => gl }), `must initialize hardware GPU: ${unmaskedRenderer}`);
+  }
+
+  // Shader compile / link failure also releases WebGL context cleanly
+  {
+    const sb = makeSandbox();
+    const failCompile = makeFakeGl({ compileFail: true });
+    assert.equal(sb.api.mptInitBeamGl({ getContext: () => failCompile.gl }), null);
+    assert.equal(failCompile.state.loseCalls, 1);
+    const failLink = makeFakeGl({ linkFail: true });
+    assert.equal(sb.api.mptInitBeamGl({ getContext: () => failLink.gl }), null);
+    assert.equal(failLink.state.loseCalls, 1);
+  }
+
+  // 2. Software fallback renders lightweight blur-free SVG with data-beam-fallback="software"
+  {
+    const sb = makeSandbox();
+    const { gl } = makeFakeGl({ unmaskedRenderer: 'ANGLE (Microsoft, Microsoft Basic Render Driver Direct3D11)' });
+    const fakeCanvas = { width: 0, height: 0, getContext: () => gl, addEventListener: () => {}, removeEventListener: () => {} };
+    const composerRef = { current: { offsetWidth: 600, offsetHeight: 80, closest: () => null } };
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'aurora', speed: 110, portal: false });
+    sb.getEffects()[1](); // measure box
+    sb.getRefs()[0].current = fakeCanvas;
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'aurora', speed: 110, portal: false });
+    sb.getEffects()[2](); // gl init effect -> triggers software fallback
+    const svgNode = sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'aurora', speed: 110, portal: false });
+    assert.equal(svgNode.type, 'svg');
+    assert.equal(svgNode.props['data-beam-engine'], 'svg');
+    assert.equal(svgNode.props['data-beam-fallback'], 'software');
+    const serialized = JSON.stringify(svgNode);
+    assert.equal(serialized.includes('blur('), false, 'SVG fallback must not apply CPU blur filter');
+  }
+
+  // 3. Hardware GPU: hidden pane skips getContext + RAF; reveal lazily creates GL; 240 Hz ticks stay uncapped; DPR=2 kept; IO hides pauses RAF
+  {
+    let paneHidden = true;
+    let getCtxCalls = 0;
+    const { gl, state } = makeFakeGl();
+    const fakeTile = { closest: sel => (sel === '[data-tile-key]' ? fakeTile : (paneHidden && sel.includes('[data-pane-hidden]') ? fakeTile : null)) };
+    const composerEl = {
+      offsetWidth: 500,
+      offsetHeight: 60,
+      isConnected: true,
+      closest: sel => (sel === '[data-tile-key]' ? fakeTile : (paneHidden && sel.includes('[data-pane-hidden]') ? fakeTile : null)),
+    };
+    const fakeCanvas = {
+      width: 0,
+      height: 0,
+      isConnected: true,
+      parentElement: composerEl,
+      getContext: () => { getCtxCalls += 1; return gl; },
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+    let nowMs = 100;
+    const sb = makeSandbox({ performance: { now: () => nowMs } });
+    const composerRef = { current: composerEl };
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'aurora', speed: 100, portal: false });
+    sb.getEffects()[1](); // measure -> sets box { w: 500, h: 60 }
+    sb.getRefs()[0].current = fakeCanvas;
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'aurora', speed: 100, portal: false });
+    const cleanup = sb.getEffects()[2]();
+
+    assert.equal(getCtxCalls, 0, 'hidden pane must defer WebGL context creation');
+    assert.equal(sb.rafQueue.size, 0, 'hidden pane must not schedule RAF');
+
+    // Reveal pane via MutationObserver -> lazily creates GL and schedules RAF
+    paneHidden = false;
+    sb.triggerMo();
+    assert.equal(getCtxCalls, 1, 'visible pane must lazily initialize WebGL context');
+    assert.equal(sb.rafQueue.size, 1, 'visible pane must schedule RAF');
+
+    // Run 5 consecutive 240 Hz ticks (4.167ms apart) -> every tick MUST draw (no frame-rate cap!)
+    let ts = 1000;
+    for (let i = 0; i < 5; i++) {
+      const [id, fn] = [...sb.rafQueue.entries()][0];
+      sb.rafQueue.delete(id);
+      fn(ts);
+      ts += 4.167;
+    }
+    assert.equal(state.drawCalls, 5, 'focused hardware WebGL beam must run at uncapped native refresh rate');
+    assert.equal(state.lastDpr, 2, 'hardware WebGL beam must preserve up to 2x DPR');
+    assert.deepEqual(state.viewport, [0, 0, (500 + 12) * 2, (60 + 12) * 2]);
+
+    // IntersectionObserver off-screen pauses RAF immediately; back on-screen resumes
+    sb.triggerIo(false);
+    assert.equal(sb.rafQueue.size, 0, 'off-screen beam must pause RAF');
+    sb.triggerIo(true);
+    assert.equal(sb.rafQueue.size, 1, 'returning on-screen must resume RAF');
+
+    // Re-hiding pane via attribute pauses RAF immediately
+    paneHidden = true;
+    sb.triggerMo();
+    assert.equal(sb.rafQueue.size, 0, 're-hidden pane must cancel pending RAF');
+
+    cleanup();
+    assert.equal(sb.isMoDisconnected(), true);
+    assert.equal(sb.isIoDisconnected(), true);
+  }
+
+  // 4. Severe-stall fuse: single 40ms GC spike does NOT trigger fallback; sustained >=25ms draws fall back to SVG ("slow")
+  {
+    let nowMs = 0;
+    let drawCostMs = 40;
+    const { gl, state } = makeFakeGl({ onDraw: () => { nowMs += drawCostMs; } });
+    const composerEl = { offsetWidth: 400, offsetHeight: 60, isConnected: true, closest: () => null };
+    const fakeCanvas = { width: 0, height: 0, isConnected: true, parentElement: composerEl, getContext: () => gl, addEventListener: () => {}, removeEventListener: () => {} };
+    const sb = makeSandbox({ performance: { now: () => nowMs } });
+    const composerRef = { current: composerEl };
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'gemini', speed: 100, portal: false });
+    sb.getEffects()[1]();
+    sb.getRefs()[0].current = fakeCanvas;
+    sb.renderBeam({ composerRef, active: true, mode: 'running', paletteKey: 'gemini', speed: 100, portal: false });
+    sb.getEffects()[2]();
+
+    const step = ts => {
+      const [id, fn] = [...sb.rafQueue.entries()][0];
+      sb.rafQueue.delete(id);
+      fn(ts);
+    };
+    // Single GC spike then fast frames -> must stay on WebGL
+    step(16);
+    drawCostMs = 0.5;
+    step(32);
+    step(48);
+    assert.equal(sb.getStates()[1], '', 'single slow frame must not trigger SVG fallback');
+    assert.equal(state.loseCalls, 0);
+
+    // 6 consecutive 30ms synchronous draw stalls -> trips severe-stall fuse and releases context
+    drawCostMs = 30;
+    for (let i = 0; i < 6; i++) step(100 + i * 33);
+    assert.equal(sb.getStates()[1], 'slow', 'sustained >=25ms draw stalls must fall back to lightweight SVG');
+    assert.equal(state.loseCalls, 1, 'severe-stall fallback must release WebGL context');
+    assert.equal(sb.rafQueue.size, 0, 'severe-stall fallback must stop RAF loop');
+  }
+});

@@ -33,3 +33,12 @@
    - 同时兼容 `[compact, swarm]`（`0.0.842`–`0.0.877`）与 `[compact, boost, swarm]`（`0.0.881+`，指纹 `22c964bd...`），并在原生已含 `boost` 时自动跳过重复注入。
 3. **Antigravity 会话摘要 SQLite 缓存迁移至共享助手（[runtime/antigravity-boost-backend.cjs](../runtime/antigravity-boost-backend.cjs)）**：
    - `0.0.881` 将 `agyNativeDbCache`（`$It`，指纹 `4536ad68...`）改为调用共享缓存 `S5("antigravity-catalog", ...)`（指纹 `00b3aff3...`）。补丁在不改动共享 `S5` 的前提下，于 `$It` 层保留 2000ms WAL / 运行中会话 TTL 与 `keepLastGood: true` 兜底。
+
+## 3. 补丁 4.8.9：修复软件渲染下 Powertools WebGL 流光边框高 CPU 与假死（`powertools-ui-v7`）
+
+- **根因**：当 Mira 因首帧超时（`render-mode.json` 记录 `"software": true`）进入 `--use-angle=d3d11-warp-webgl` + `--disable-gpu-compositing` 后，`MirasimPowertoolsBeamV1` 原先未检测软件 WebGL，也未暂停隐藏/驻留分屏，导致 CPU WARP 持续满载（实测 16 核 / `1600%+` `gpu.cpu`）并阻塞渲染主线程触发 `AppHangB1`。
+- **修复（[runtime/powertools-ui.template.js](../runtime/powertools-ui.template.js)）**：
+  1. `mptInitBeamGl` 传入 `failIfMajorPerformanceCaveat: true`、`preserveDrawingBuffer: false`（减少每帧额外拷贝），并通过 `WEBGL_debug_renderer_info` 与 `RENDERER`/`VENDOR` 识别 `Microsoft Basic Render Driver`、`WARP`、`SwiftShader`、`llvmpipe`、`softpipe`、`lavapipe`、`Software Rasterizer` 等软渲染器，主动释放上下文并标记软渲染回退；着色器编译/链接失败时同样释放上下文。
+  2. SVG 回退边框移除 CPU 高斯模糊 `filter: blur(4px)`，改用无模糊双描边轻光晕（`data-beam-fallback` 标注回退原因），并在 CSS 中为 `[data-pane-hidden]` / `.pane-parked` / `[inert]` / `[hidden]` 暂停 SVG 动画。
+  3. **硬件加速下保持聚焦态原生刷新率不限帧与最高 `2×` DPR**（仅沿用原有失焦 20 fps 节流）；同时保留非限帧的严重阻塞熔断（连续单帧同步绘制耗时 `>=25ms`，兜底隐匿渲染器字符串的软渲染场景，单次 GC 抖动不误触），触发后自动释放 WebGL 并回退轻量 SVG。
+  4. 后台隐藏/驻留/离屏分屏（`MutationObserver` 监听 `[data-pane-hidden]` / `class` / `inert` / `hidden` + `IntersectionObserver`）延迟创建 WebGL 上下文并即时暂停动画，切回前台时自动唤醒。

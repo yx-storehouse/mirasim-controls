@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "version": "4.8.8",
+  "version": "4.8.9",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
@@ -12,11 +12,11 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "5fac018f1d938395814d79d19c06079d8bf129481b51d2170f9c2df029ff51d4"
+      "sha256": "9cfd29b438484088e4fea1637e842a71b5ff7b6bb190cf206144ea90b4a2c453"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "80e7ef1ef8b8d7dff83e30de5e405f92c79f61532b30a67e1fbe9558f7dcdb86"
+      "sha256": "71094aa8e644d3d9387e7d856a9b0e3232ebbb191fced96015048d33f55eecb9"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "c95b50d9082f0bba53d1d72d9e8a4477c307f3abf1b79de04022b167a93c8ebd"
+      "sha256": "98c7c3a9eb6751292c69198f314fb1929abcbaaed4d558d02f0616362b652269"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -64,7 +64,7 @@
     },
     {
       "path": "runtime/powertools-ui.template.js",
-      "sha256": "d2e805b9722032469ba31c9005a899f234c0904eb67a8bb2673f946de609e5b8"
+      "sha256": "7c1a919306462fc94526aa3793d30a1e651fa51ed1fa9255e2f29d184a1f7829"
     },
     {
       "path": "runtime/run.ps1",
