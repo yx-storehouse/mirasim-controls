@@ -20,12 +20,17 @@ const ANTIGRAVITY_BUILTIN_COMMANDS = Object.freeze([
 ]);
 
 const TRUSTED = Object.freeze({
-  agyCommandsTable: ['9fcb7d7f0685e4d5047a1a08f71dc0ade74e7c5f288745b9586714979a8d1c9e'],
+  agyCommandsTable: [
+    // 0.0.842–0.0.877: compact + swarm
+    '9fcb7d7f0685e4d5047a1a08f71dc0ade74e7c5f288745b9586714979a8d1c9e',
+    // 0.0.881+: compact + native boost + swarm
+    '22c964bd44496a2da0b129669e30776fdff14b74d533c5297443278596a22dc4',
+  ],
   hostGetCommands: ['a78469b6a6b4d46b97d1ac207a3462256554324fbbbf3b8c75cdf17e30896e6f'],
   agyNotification: [
     // 0.0.842
     'f8c43af22ba54d40d4bd9578800e319959a68955d7989253a4bff30c4492c2ba',
-    // 0.0.854 and 0.0.856
+    // 0.0.854+
     'e97899b9802031ade7d6dafd26744370c1e28c9416e4e32e0b4e281474d98404',
   ],
   agyActivityProbe: ['5a41384354537fc119d2258461d7f1d6ced98afafb575fbcecc8e7307c42f6fa'],
@@ -35,8 +40,21 @@ const TRUSTED = Object.freeze({
   hostSubagentReaders: ['d314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec'],
   agyToolDetailReader: ['5482a00bbe890803134f33757fbaa4079e4d46ffe2ba663cc69fb11850e70d29'],
   agyTailStatus: ['63dfd38fb4aa7890fb21e04d81b280d055693a964ba99c7dfa214aadca68f579'],
-  agyNativeDbCache: ['7e54ad9348db18137bb0ee9c5e0d473ec9a8a30b5c346f5654db6a76b7c3a10f'],
+  agyNativeDbCache: [
+    // 0.0.875–0.0.877 inline Map cache
+    '7e54ad9348db18137bb0ee9c5e0d473ec9a8a30b5c346f5654db6a76b7c3a10f',
+    // 0.0.881+ delegates to shared SQLite file cache helper
+    '4536ad689c5cc3f79f69852078f85f3bb173bc3983e919b8830a880c29829907',
+  ],
+  agySharedDbCache: [
+    // 0.0.881+ shared signature-keyed SQLite cache (S5)
+    '00b3aff342c458a3f50116fddbf8e7f949e9832b6af25047595283293cfc4a15',
+  ],
   agyListNativeSessions: ['2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b'],
+  agyByokGateway: [
+    // 0.0.857–0.0.881 Antigravity BYOK gateway spawn contributor
+    '9b9aef9e9bab34734bbced2bacc653de0f287da96cb15fe2fc06f9a6caa5454e',
+  ],
 });
 
 const RESPONSIBILITIES = Object.freeze({
@@ -51,7 +69,9 @@ const RESPONSIBILITIES = Object.freeze({
   agyToolDetailReader: 'Antigravity lazy tool detail reader',
   agyTailStatus: 'Antigravity transcript tail running-state classifier',
   agyNativeDbCache: 'Antigravity conversation summaries SQLite WAL cache',
+  agySharedDbCache: 'Shared SQLite signature-keyed cache helper',
   agyListNativeSessions: 'Antigravity external Desktop/CLI session status mapper',
+  agyByokGateway: 'Antigravity BYOK gateway spawn contributor',
 });
 
 const KEYWORDS = new Set(('function const let var if else return throw new typeof void null true false for of in while do break continue switch case default try catch finally async await yield class extends static get set delete this super instanceof import export from as with debugger').split(' '));
@@ -264,15 +284,52 @@ function detectAgyNativeStatusWatch(source, evidence) {
     body: extractBlockAt(source, tailMatch.index),
   };
 
-  const dbCacheMatch = only(
-    source,
-    regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{let (?<dbVar>@ID)=(?<pathMod>@ID)\["default"\]\["join"\]\((?<rootFn>@ID)\(\k<storeArg>,\k<homeArg>\),"conversation_summaries\.db"\),\{exists:(?<existsVar>@ID),signature:(?<sigVar>@ID)\}=(?<oilFn>@ID)\(\k<dbVar>\);if\(!\k<existsVar>\)return (?<mapVar>@ID)\["delete"\]\(\k<dbVar>\),null;let (?<hitVar>@ID)=\k<mapVar>\["get"\]\(\k<dbVar>\);if\(\k<hitVar>&&\k<hitVar>\["signature"\]===\k<sigVar>\)return \k<hitVar>;try\{let (?<resVar>@ID)=(?<lilFn>@ID)\(\k<dbVar>,\k<sigVar>,\k<storeArg>\);return \k<resVar>\?\(\k<mapVar>\["set"\]\(\k<dbVar>,\k<resVar>\),\k<resVar>\):\k<hitVar>\?\?null\}catch\{return \k<hitVar>\?\?null\}\}`),
-    'Antigravity conversation summaries DB cache reader'
-  );
-  const agyNativeDbCache = {
-    ...dbCacheMatch.groups,
-    body: extractBlockAt(source, dbCacheMatch.index),
-  };
+  const inlineDbCacheMatches = [
+    ...source.matchAll(
+      regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{let (?<dbVar>@ID)=(?<pathMod>@ID)\["default"\]\["join"\]\((?<rootFn>@ID)\(\k<storeArg>,\k<homeArg>\),"conversation_summaries\.db"\),\{exists:(?<existsVar>@ID),signature:(?<sigVar>@ID)\}=(?<oilFn>@ID)\(\k<dbVar>\);if\(!\k<existsVar>\)return (?<mapVar>@ID)\["delete"\]\(\k<dbVar>\),null;let (?<hitVar>@ID)=\k<mapVar>\["get"\]\(\k<dbVar>\);if\(\k<hitVar>&&\k<hitVar>\["signature"\]===\k<sigVar>\)return \k<hitVar>;try\{let (?<resVar>@ID)=(?<lilFn>@ID)\(\k<dbVar>,\k<sigVar>,\k<storeArg>\);return \k<resVar>\?\(\k<mapVar>\["set"\]\(\k<dbVar>,\k<resVar>\),\k<resVar>\):\k<hitVar>\?\?null\}catch\{return \k<hitVar>\?\?null\}\}`)
+    ),
+  ];
+  const sharedDbCacheMatches = [
+    ...source.matchAll(
+      regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{let (?<dbVar>@ID)=(?<pathMod>@ID)\["default"\]\["join"\]\((?<rootFn>@ID)\(\k<storeArg>,\k<homeArg>\),"conversation_summaries\.db"\);return (?<cacheFn>@ID)\("antigravity-catalog",\k<dbVar>,(?<rowArg>@ID)=>(?<readerFn>@ID)\(\k<rowArg>,\k<storeArg>\),\{"keepLastGood":true\}\)\}`)
+    ),
+  ];
+  let agyNativeDbCache;
+  let agySharedDbCache = null;
+  if (inlineDbCacheMatches.length === 1 && sharedDbCacheMatches.length === 0) {
+    const dbCacheMatch = inlineDbCacheMatches[0];
+    agyNativeDbCache = {
+      mode: 'inline',
+      ...dbCacheMatch.groups,
+      body: extractBlockAt(source, dbCacheMatch.index),
+    };
+  } else if (sharedDbCacheMatches.length === 1 && inlineDbCacheMatches.length === 0) {
+    const dbCacheMatch = sharedDbCacheMatches[0];
+    const cacheFn = dbCacheMatch.groups.cacheFn;
+    const sharedMatch = only(
+      source,
+      regex(String.raw`function ${escape(cacheFn)}\((?<nsArg>@ID),(?<pathArg>@ID),(?<fnArg>@ID),(?<optArg>@ID)=\{\}\)\{let (?<keyVar>@ID)=\k<nsArg>\+"\\0"\+\k<pathArg>,(?<sigVar>@ID)=(?<sigFn>@ID)\(\k<pathArg>\);if\(\k<sigVar>\["startsWith"\]\("-\|"\)\)return (?<mapVar>@ID)\["delete"\]\(\k<keyVar>\),null;`),
+      'Shared SQLite signature-keyed cache helper'
+    );
+    const sharedBrace = source.indexOf('){', sharedMatch.index);
+    agySharedDbCache = {
+      name: cacheFn,
+      ...sharedMatch.groups,
+      body: extractBlockAt(source, sharedMatch.index, sharedBrace < 0 ? sharedMatch.index : sharedBrace + 1),
+    };
+    agyNativeDbCache = {
+      mode: 'shared',
+      ...dbCacheMatch.groups,
+      sigFn: sharedMatch.groups.sigFn,
+      mapVar: sharedMatch.groups.mapVar,
+      body: extractBlockAt(source, dbCacheMatch.index),
+    };
+  } else {
+    fail(
+      'antigravity-boost-structure-mismatch',
+      `Antigravity conversation summaries DB cache reader: expected one match, found ${inlineDbCacheMatches.length + sharedDbCacheMatches.length}`
+    );
+  }
 
   const listMatch = only(
     source,
@@ -292,7 +349,13 @@ function detectAgyNativeStatusWatch(source, evidence) {
   agyListNativeSessions.tailAnchor = tailEvalMatch[0];
   agyListNativeSessions.tailGroups = tailEvalMatch.groups;
 
-  for (const [family, item] of Object.entries({ agyTailStatus, agyNativeDbCache, agyListNativeSessions })) {
+  const nativeChecked = {
+    agyTailStatus,
+    agyNativeDbCache,
+    ...(agySharedDbCache ? { agySharedDbCache } : {}),
+    agyListNativeSessions,
+  };
+  for (const [family, item] of Object.entries(nativeChecked)) {
     const fingerprint = structuralFingerprintRegexSafe(item.body);
     evidence.push({ family, function: item.name, fingerprint });
     if (!TRUSTED[family]?.includes(fingerprint)) {
@@ -312,7 +375,35 @@ function detectAgyNativeStatusWatch(source, evidence) {
     }
   }
 
-  return { agyTailStatus, agyNativeDbCache, agyListNativeSessions };
+  return { agyTailStatus, agyNativeDbCache, agySharedDbCache, agyListNativeSessions };
+}
+
+function detectAgyByokGateway(source, evidence) {
+  if (!source.includes('Antigravity BYOK needs a Gemini API')) return null;
+  const match = only(
+    source,
+    regex(String.raw`(?<name>@ID)=async\((?<prov>@ID),(?<entry>@ID),(?<auth>@ID)\)=>\{let (?<wire>@ID)=(?<resolveWire>@ID)\(\k<prov>\);if\(!\k<wire>\)return\{\.\.\.(?<errObj>@ID),"detail":"Antigravity BYOK needs a Gemini API \(Google type\) endpoint, or an OpenAI-compatible one whose base ends in \/v1; "\+\k<prov>\["name"\]\+" \("\+\k<prov>\["kind"\]\+"\) is neither\."\};let (?<hdrs>@ID)=\{\.\.\.(?<hdrFn>@ID)\(\k<prov>,\k<entry>\)\};return \k<wire>\["wire"\]==="genai"&&\(\k<hdrs>\["x-goog-api-key"\]=\k<auth>\["value"\]\),(?<emitFn>@ID)\(\k<wire>\["wire"\],!\k<auth>\["plain"\]\),\{"env":\{\.\.\.(?<gwFn>@ID)\(await \k<auth>\["direct"\]\(\k<wire>\["base"\]\),\k<wire>\["wire"\]==="genai"\?"":\k<auth>\["value"\],\{"wire":\k<wire>\["wire"\],"headers":\k<hdrs>\}\)\},"argvAppend":\[\],"modelOverride":\k<entry>\["modelId"\],"detail":"Antigravity BYOK \\u2192 "\+\k<prov>\["name"\]\+" \/ "\+\k<entry>\["modelId"\]\+" \("\+(?<labelFn>@ID)\(\k<prov>\)\+", gateway wire "\+\k<wire>\["wire"\]\+"\)"\}\}`),
+    'Antigravity BYOK gateway spawn contributor'
+  );
+  const body = match[0];
+  const fingerprint = structuralFingerprintRegexSafe(body);
+  evidence.push({ family: 'agyByokGateway', function: match.groups.name, fingerprint });
+  if (!TRUSTED.agyByokGateway.includes(fingerprint)) {
+    const responsibility = RESPONSIBILITIES.agyByokGateway;
+    fail(
+      'antigravity-boost-unverified-structure',
+      `${responsibility} (agyByokGateway, ${match.groups.name}) logic changed; manual adaptation is required`,
+      {
+        family: 'agyByokGateway',
+        responsibility,
+        function: match.groups.name,
+        fingerprint,
+        expectedFingerprints: [...TRUSTED.agyByokGateway],
+        actualFingerprint: fingerprint,
+      }
+    );
+  }
+  return { ...match.groups, body };
 }
 
 function detectAntigravityBoostBackend(source) {
@@ -333,16 +424,17 @@ function detectAntigravityBoostBackend(source) {
     };
   }
 
-  // 1. x5l["antigravity"] built-in command array
+  // 1. x5l["antigravity"] built-in command array (0.0.842–0.0.877: compact+swarm; 0.0.881+: compact+boost+swarm)
   const cmdsMatch = only(
     source,
-    regex(String.raw`"antigravity":\[\{"name":"compact","description":"Compact the conversation context","minVersion":(?<compactMin>@ID)\},\{"name":"swarm","description":"[^"]+","minVersion":(?<swarmMin>@ID)\}\](?=\})`),
+    regex(String.raw`"antigravity":\[\{"name":"compact","description":"Compact the conversation context","minVersion":(?<compactMin>@ID)\}(?:,\{"name":"boost","description":"[^"]+","minVersion":(?<boostMin>@ID)\})?,\{"name":"swarm","description":"[^"]+","minVersion":(?<swarmMin>@ID)\}\](?=\})`),
     'Antigravity built-in slash command table'
   );
   const agyCommandsTable = {
     name: 'antigravityCommands',
     body: cmdsMatch[0],
     compactMin: cmdsMatch.groups.compactMin,
+    hasNativeBoost: Boolean(cmdsMatch.groups.boostMin),
     swarmMin: cmdsMatch.groups.swarmMin,
   };
 
@@ -592,6 +684,12 @@ function detectAntigravityBoostBackend(source) {
     evidence.push(...nativeStatusEvidence);
   }
 
+  const byokEvidence = [];
+  const byokGateway = detectAgyByokGateway(source, byokEvidence);
+  if (byokGateway) {
+    evidence.push(...byokEvidence);
+  }
+
   return {
     compatible: true,
     supported: true,
@@ -621,6 +719,7 @@ function detectAntigravityBoostBackend(source) {
       lyiDropKeys,
       ldcBody,
       nativeStatus,
+      byokGateway,
     },
   };
 }
@@ -646,6 +745,30 @@ function buildTailStatusReplacement(s) {
 }
 
 function buildNativeDbCacheReplacement(c) {
+  if (c.mode === 'shared') {
+    return (
+      `function ${c.name}(${c.homeArg},${c.storeArg}="cli"){` +
+      `/* ${MARKER}:wal-db-cache */` +
+      `let ${c.dbVar}=${c.pathMod}["default"]["join"](${c.rootFn}(${c.storeArg},${c.homeArg}),"conversation_summaries.db"),` +
+      `_key="antigravity-catalog\\0"+${c.dbVar},_sig=${c.sigFn}(${c.dbVar});` +
+      `if(_sig["startsWith"]("-|"))return ${c.mapVar}["delete"](_key),null;` +
+      `let _hit=${c.mapVar}["get"](_key),_now=Date["now"](),_hasWal=!_sig["endsWith"]("|-"),_expired=false;` +
+      `if(_hit&&_hit["signature"]===_sig){` +
+      `if(!(_hasWal||_hit["_mirasimHasRunning"])||_now-(_hit["_mirasimReadAt"]||0)<2e3)return _hit["value"];` +
+      `_expired=true;${c.mapVar}["delete"](_key)` +
+      `}` +
+      `let _res=${c.cacheFn}("antigravity-catalog",${c.dbVar},${c.rowArg}=>${c.readerFn}(${c.rowArg},${c.storeArg}),{"keepLastGood":true});` +
+      `if(!_res&&_expired&&_hit){${c.mapVar}["set"](_key,_hit);return _hit["value"]}` +
+      `let _cur=${c.mapVar}["get"](_key);` +
+      `if(_cur&&_res){` +
+      `let _live=false;` +
+      `for(let _r of _res["byId"]["values"]()){if(_r["status"]==="CASCADE_RUN_STATUS_RUNNING"||_r["notFullyIdle"]){_live=true;break}}` +
+      `_cur["_mirasimReadAt"]=_now,_cur["_mirasimHasRunning"]=_live` +
+      `}` +
+      `return _res` +
+      `}`
+    );
+  }
   return (
     `function ${c.name}(${c.homeArg},${c.storeArg}="cli"){` +
     `/* ${MARKER}:wal-db-cache */` +
@@ -689,10 +812,403 @@ function buildListNativeSessionsReplacement(l) {
 
 function buildCommandsReplacement(m) {
   const swarmMin = m.agyCommandsTable.swarmMin;
-  const extra = ANTIGRAVITY_BUILTIN_COMMANDS.map(
-    cmd => `,{"name":${JSON.stringify(cmd.name)},"description":${JSON.stringify(cmd.description)},"minVersion":${swarmMin}}`
-  ).join('');
+  const hasNativeBoost = Boolean(m.agyCommandsTable.hasNativeBoost);
+  const extra = ANTIGRAVITY_BUILTIN_COMMANDS
+    .filter(cmd => !(hasNativeBoost && cmd.name === 'boost'))
+    .map(cmd => `,{"name":${JSON.stringify(cmd.name)},"description":${JSON.stringify(cmd.description)},"minVersion":${swarmMin}}`)
+    .join('');
   return m.agyCommandsTable.body.slice(0, -1) + extra + ']';
+}
+
+function buildAgyByokGatewayRuntime() {
+  return `
+/* ${MARKER}:byok-gateway-pin */
+(() => {
+  "use strict";
+  if (typeof globalThis.__mirasimAgyByokPin === "function") return;
+  const http = require("node:http");
+  const https = require("node:https");
+  const fs = require("node:fs");
+  const os = require("node:os");
+  const path = require("node:path");
+  const crypto = require("node:crypto");
+  const zlib = require("node:zlib");
+
+  const MAX_ROUTES = 256;
+  const MAX_MODELS_BYTES = 16 * 1024 * 1024;
+  const HOP_HEADERS = new Set([
+    "connection", "keep-alive", "proxy-connection", "transfer-encoding",
+    "upgrade", "te", "trailer", "host",
+  ]);
+  const NON_CHAT_RE = /(?:^|[-_/.:])(embedding|embeddings|embed|tts|whisper|moderation|omni-moderation|text-moderation|rerank|reranker|dall-e|gpt-image|chatgpt-image|imagen|flux|stable-diffusion|sdxl|midjourney|sora|veo|transcribe|transcription|speech|audio-preview|realtime|babbage|davinci)(?:$|[-_/.:])/i;
+  const OPENAI_MODELS_PATH_RE = /^\\/(?:v1\\/)?models\\/?$/i;
+  const GENAI_MODELS_PATH_RE = /^\\/(?:v1(?:beta|alpha)?\\/)?models\\/?$/i;
+
+  const secret = crypto.randomBytes(24).toString("base64url");
+  const secretBuf = Buffer.from(secret);
+  const routeByKey = new Map();
+  const routeById = new Map();
+  let server = null;
+  let port = 0;
+  let starting = null;
+  let settingsCache = { path: "", stamp: "", byProvider: new Map() };
+
+  function readProviderProfileModels(providerId) {
+    if (!providerId || typeof providerId !== "string") return [];
+    const baseHome = String(process.env.MIRASIM_HOME || "").trim() || path.join(os.homedir(), ".mirasim");
+    const file = path.join(baseHome, "setting.json");
+    try {
+      const st = fs.statSync(file);
+      const stamp = st.mtimeMs + ":" + st.size;
+      if (settingsCache.path === file && settingsCache.stamp === stamp) {
+        return settingsCache.byProvider.get(providerId) || [];
+      }
+      const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+      const rawProfiles = parsed?.models?.profiles;
+      const list = Array.isArray(rawProfiles)
+        ? rawProfiles
+        : (rawProfiles && typeof rawProfiles === "object" ? Object.values(rawProfiles) : []);
+      const byProvider = new Map();
+      const sorted = list.slice().sort((a, b) => String(a?.createdAt || "").localeCompare(String(b?.createdAt || "")));
+      for (const p of sorted) {
+        if (!p || typeof p !== "object") continue;
+        const pid = typeof p.providerId === "string" ? p.providerId : "";
+        const mid = typeof p.modelId === "string" ? p.modelId.trim() : "";
+        if (!pid || !mid) continue;
+        if (Array.isArray(p.agents) && p.agents.length > 0 && !p.agents.includes("antigravity")) continue;
+        let arr = byProvider.get(pid);
+        if (!arr) { arr = []; byProvider.set(pid, arr); }
+        if (!arr.includes(mid)) arr.push(mid);
+      }
+      settingsCache = { path: file, stamp, byProvider };
+      return byProvider.get(providerId) || [];
+    } catch {
+      return [];
+    }
+  }
+
+  function normModelId(item, isGenai) {
+    if (typeof item === "string") {
+      const s = item.trim();
+      return isGenai ? s.replace(/^models\\//i, "") : s;
+    }
+    if (!item || typeof item !== "object") return "";
+    if (isGenai) {
+      const raw = typeof item.name === "string" ? item.name.trim() : (typeof item.id === "string" ? item.id.trim() : "");
+      return raw.replace(/^models\\//i, "");
+    }
+    return typeof item.id === "string" ? item.id.trim() : "";
+  }
+
+  function reorderModelsPayload(rawText, pinnedModelId, wire, extraModelIds, isFirstPage) {
+    let parsed;
+    try { parsed = JSON.parse(rawText); } catch { return null; }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const isGenai = wire === "genai";
+    let field = null;
+    if (isGenai && Array.isArray(parsed.models)) field = "models";
+    else if (Array.isArray(parsed.data)) field = "data";
+    else return null;
+
+    const items = parsed[field];
+    const cleanTarget = String(pinnedModelId || "").trim();
+    const targetNorm = isGenai ? cleanTarget.replace(/^models\\//i, "") : cleanTarget;
+    const targetLower = targetNorm.toLowerCase();
+    const extraNorms = [];
+    const extraSeen = new Set();
+    for (const raw of Array.isArray(extraModelIds) ? extraModelIds : []) {
+      const s = String(raw || "").trim();
+      const n = isGenai ? s.replace(/^models\\//i, "") : s;
+      if (!n || n === targetNorm || extraSeen.has(n)) continue;
+      extraSeen.add(n);
+      extraNorms.push(n);
+    }
+
+    const usedIndices = new Set();
+    const seenIds = new Set();
+    const takeIndex = idx => {
+      usedIndices.add(idx);
+      const id = normModelId(items[idx], isGenai);
+      if (id) seenIds.add(id);
+      return items[idx];
+    };
+
+    // 1. Pinned active model first (exact match, then case-insensitive fallback, then minimal synthetic entry on page 1)
+    const bucketPinned = [];
+    if (targetNorm) {
+      let hit = items.findIndex(it => normModelId(it, isGenai) === targetNorm);
+      if (hit < 0) hit = items.findIndex(it => normModelId(it, isGenai).toLowerCase() === targetLower);
+      if (hit >= 0) {
+        bucketPinned.push(takeIndex(hit));
+      } else if (isFirstPage) {
+        bucketPinned.push(
+          isGenai
+            ? { name: "models/" + targetNorm, displayName: targetNorm, supportedGenerationMethods: ["generateContent"] }
+            : { id: targetNorm, object: "model", created: 0, owned_by: "byok" }
+        );
+        seenIds.add(targetNorm);
+      }
+    }
+
+    // 2. Other configured Antigravity profiles on the same provider (keeps mid-session switches inside the 32-slot budget)
+    const bucketProfiles = [];
+    for (const eid of extraNorms) {
+      if (seenIds.has(eid)) continue;
+      let hit = items.findIndex((it, idx) => !usedIndices.has(idx) && normModelId(it, isGenai) === eid);
+      if (hit < 0) {
+        const el = eid.toLowerCase();
+        hit = items.findIndex((it, idx) => !usedIndices.has(idx) && normModelId(it, isGenai).toLowerCase() === el);
+      }
+      if (hit >= 0) bucketProfiles.push(takeIndex(hit));
+    }
+
+    // 3. Remaining chat models in original upstream order; 4. Non-chat aux models (image/embedding/tts/etc.) moved to tail
+    const bucketChat = [];
+    const bucketAux = [];
+    for (let i = 0; i < items.length; i++) {
+      if (usedIndices.has(i)) continue;
+      const item = items[i];
+      const id = normModelId(item, isGenai);
+      if (id && seenIds.has(id)) continue;
+      if (id) seenIds.add(id);
+      if (id && NON_CHAT_RE.test(id)) bucketAux.push(item);
+      else bucketChat.push(item);
+    }
+
+    const reordered = [...bucketPinned, ...bucketProfiles, ...bucketChat, ...bucketAux];
+    return Buffer.from(JSON.stringify({ ...parsed, [field]: reordered }), "utf8");
+  }
+
+  function decodeBody(buf, encoding) {
+    const enc = String(encoding || "").trim().toLowerCase();
+    if (!enc || enc === "identity") return buf;
+    if (enc === "gzip" || enc === "x-gzip") return zlib.gunzipSync(buf);
+    if (enc === "deflate") return zlib.inflateSync(buf);
+    if (enc === "br") return zlib.brotliDecompressSync(buf);
+    return null;
+  }
+
+  function safeSecretEqual(candidate) {
+    if (typeof candidate !== "string") return false;
+    const candBuf = Buffer.from(candidate);
+    return candBuf.length === secretBuf.length && crypto.timingSafeEqual(candBuf, secretBuf);
+  }
+
+  function filterHeaders(rawHeaders, extraDrop) {
+    const out = {};
+    for (const [k, v] of Object.entries(rawHeaders || {})) {
+      if (v === undefined) continue;
+      const lk = k.toLowerCase();
+      if (HOP_HEADERS.has(lk)) continue;
+      if (extraDrop && extraDrop.has(lk)) continue;
+      out[k] = v;
+    }
+    return out;
+  }
+
+  function handleRequest(req, res) {
+    let reqUrl;
+    try { reqUrl = new URL(req.url || "/", "http://127.0.0.1"); } catch { res.writeHead(400).end("bad url"); return; }
+    const m = /^\\/m\\/([^/]+)\\/([^/]+)(\\/.*)?$/.exec(reqUrl.pathname);
+    if (!m || !safeSecretEqual(m[1])) { res.writeHead(404).end("not found"); return; }
+    const route = routeById.get(m[2]);
+    if (!route) { res.writeHead(404).end("not found"); return; }
+
+    const suffix = m[3] || "";
+    let upUrl;
+    try {
+      const baseObj = new URL(route.upstreamBase);
+      const basePathNorm = baseObj.pathname.replace(/\\/+$/, "");
+      upUrl = new URL(basePathNorm + suffix, baseObj.origin);
+      if (
+        upUrl.origin !== baseObj.origin ||
+        (basePathNorm && upUrl.pathname !== basePathNorm && !upUrl.pathname.startsWith(basePathNorm + "/"))
+      ) {
+        res.writeHead(400).end("bad path");
+        return;
+      }
+      for (const [k, v] of baseObj.searchParams) upUrl.searchParams.append(k, v);
+      for (const [k, v] of reqUrl.searchParams) upUrl.searchParams.append(k, v);
+    } catch {
+      res.writeHead(400).end("bad path");
+      return;
+    }
+
+    const method = String(req.method || "GET").toUpperCase();
+    const isModelsDiscovery =
+      method === "GET" &&
+      (route.wire === "genai" ? GENAI_MODELS_PATH_RE.test(suffix) : OPENAI_MODELS_PATH_RE.test(suffix));
+    const isFirstPage = !reqUrl.searchParams.get("pageToken") && !reqUrl.searchParams.get("after");
+    const dropReq = isModelsDiscovery ? new Set(["accept-encoding"]) : null;
+    const reqHeaders = filterHeaders(req.headers, dropReq);
+    reqHeaders.host = upUrl.host;
+    if (isModelsDiscovery) reqHeaders["accept-encoding"] = "identity";
+
+    const transport = upUrl.protocol === "https:" ? https : http;
+    const upReq = transport.request(
+      {
+        protocol: upUrl.protocol,
+        hostname: upUrl.hostname,
+        port: upUrl.port || (upUrl.protocol === "https:" ? 443 : 80),
+        method,
+        path: upUrl.pathname + upUrl.search,
+        headers: reqHeaders,
+      },
+      upRes => {
+        const status = upRes.statusCode || 502;
+        if (!isModelsDiscovery || status !== 200) {
+          res.writeHead(status, filterHeaders(upRes.headers, null));
+          if (typeof res.flushHeaders === "function") res.flushHeaders();
+          upRes.pipe(res);
+          return;
+        }
+        const chunks = [];
+        let total = 0;
+        let streamedRaw = false;
+        const startRaw = () => {
+          streamedRaw = true;
+          res.writeHead(status, filterHeaders(upRes.headers, null));
+          if (typeof res.flushHeaders === "function") res.flushHeaders();
+          for (const c of chunks.splice(0)) res.write(c);
+        };
+        upRes.on("data", chunk => {
+          if (streamedRaw) { res.write(chunk); return; }
+          total += chunk.length;
+          if (total > MAX_MODELS_BYTES) {
+            chunks.push(chunk);
+            startRaw();
+            return;
+          }
+          chunks.push(chunk);
+        });
+        upRes.on("end", () => {
+          if (streamedRaw) { res.end(); return; }
+          const rawBuf = Buffer.concat(chunks);
+          let outBuf = null;
+          try {
+            const plain = decodeBody(rawBuf, upRes.headers["content-encoding"]);
+            if (plain) {
+              const extraModels = readProviderProfileModels(route.providerId);
+              outBuf = reorderModelsPayload(plain.toString("utf8"), route.pinnedModelId, route.wire, extraModels, isFirstPage);
+            }
+          } catch { outBuf = null; }
+          if (outBuf) {
+            const outHeaders = filterHeaders(
+              upRes.headers,
+              new Set(["content-length", "content-encoding", "etag", "content-type"])
+            );
+            outHeaders["content-type"] = "application/json; charset=utf-8";
+            outHeaders["content-length"] = String(outBuf.length);
+            res.writeHead(200, outHeaders);
+            res.end(outBuf);
+          } else {
+            res.writeHead(status, filterHeaders(upRes.headers, null));
+            res.end(rawBuf);
+          }
+        });
+        upRes.on("error", () => {
+          if (!res.headersSent) res.writeHead(502).end("upstream stream error");
+          else res.destroy();
+        });
+      }
+    );
+
+    const abortUpstream = () => { try { upReq.destroy(); } catch {} };
+    req.on("aborted", abortUpstream);
+    res.on("close", () => { if (!res.writableEnded) abortUpstream(); });
+    upReq.on("error", () => {
+      if (req.destroyed || res.writableEnded) return;
+      if (!res.headersSent) {
+        res.writeHead(502, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: { type: "upstream_unreachable", message: "mirasim could not reach the model provider" } }));
+      } else {
+        res.destroy();
+      }
+    });
+
+    if (method === "GET" || method === "HEAD") upReq.end();
+    else req.pipe(upReq);
+  }
+
+  async function ensureServer() {
+    if (server && port > 0) return port;
+    if (starting) return starting;
+    starting = new Promise((resolve, reject) => {
+      const srv = http.createServer(handleRequest);
+      srv.on("error", reject);
+      srv.listen(0, "127.0.0.1", () => {
+        if (typeof srv.unref === "function") srv.unref();
+        const addr = srv.address();
+        server = srv;
+        port = typeof addr === "object" && addr ? addr.port : 0;
+        resolve(port);
+      });
+    });
+    try { return await starting; } finally { starting = null; }
+  }
+
+  function mergeLoopbackNoProxy(raw) {
+    const parts = String(raw || "").split(",").map(s => s.trim()).filter(Boolean);
+    const have = new Set(parts.map(s => s.toLowerCase()));
+    for (const h of ["127.0.0.1", "localhost"]) {
+      if (!have.has(h)) { parts.push(h); have.add(h); }
+    }
+    return parts.join(",");
+  }
+
+  async function pinGatewayUrl(upstreamBase, pinnedModelId, wire, providerId) {
+    const cleanBase = String(upstreamBase || "").trim().replace(/\\/+$/, "");
+    const cleanModel = String(pinnedModelId || "").trim();
+    if (!cleanBase || !cleanModel) return upstreamBase;
+    try {
+      const parsed = new URL(cleanBase);
+      if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return upstreamBase;
+    } catch {
+      return upstreamBase;
+    }
+    try {
+      const p = await ensureServer();
+      if (!(p > 0)) return upstreamBase;
+      const w = wire === "genai" ? "genai" : "openai";
+      const pid = typeof providerId === "string" ? providerId : "";
+      const key = cleanBase + "\\0" + cleanModel + "\\0" + w + "\\0" + pid;
+      let id = routeByKey.get(key);
+      if (!id) {
+        id = crypto.randomBytes(16).toString("base64url");
+        routeByKey.set(key, id);
+        routeById.set(id, { key, upstreamBase: cleanBase, pinnedModelId: cleanModel, wire: w, providerId: pid });
+        while (routeByKey.size > MAX_ROUTES) {
+          const oldestKey = routeByKey.keys().next().value;
+          const oldestId = routeByKey.get(oldestKey);
+          routeByKey.delete(oldestKey);
+          if (oldestId) routeById.delete(oldestId);
+        }
+      }
+      return "http://127.0.0.1:" + p + "/m/" + secret + "/" + id;
+    } catch {
+      return upstreamBase;
+    }
+  }
+
+  pinGatewayUrl.reorderModelsPayload = reorderModelsPayload;
+  pinGatewayUrl.mergeLoopbackNoProxy = mergeLoopbackNoProxy;
+  pinGatewayUrl.close = () => {
+    try { server?.close(); } catch {}
+    server = null;
+    port = 0;
+  };
+  globalThis.__mirasimAgyByokPin = pinGatewayUrl;
+})();
+`;
+}
+
+function buildAgyByokGatewayReplacement(g) {
+  const directExpr = `await ${g.auth}["direct"](${g.wire}["base"])`;
+  const pinnedExpr = `await globalThis.__mirasimAgyByokPin(${directExpr},${g.entry}["modelId"],${g.wire}["wire"],${g.prov}["id"])`;
+  const noProxySpread = `...${g.auth}["plain"]?(()=>{let _np=globalThis.__mirasimAgyByokPin["mergeLoopbackNoProxy"](process["env"]["NO_PROXY"]??process["env"]["no_proxy"]);return{"NO_PROXY":_np,"no_proxy":_np}})():{}`;
+  const envTarget = `{"env":{...${g.gwFn}(${directExpr},${g.wire}["wire"]==="genai"?"":${g.auth}["value"],{"wire":${g.wire}["wire"],"headers":${g.hdrs}})},"argvAppend":[]`;
+  const envReplace = `{"env":{/* ${MARKER}:byok-pin */...${g.gwFn}(${pinnedExpr},${g.wire}["wire"]==="genai"?"":${g.auth}["value"],{"wire":${g.wire}["wire"],"headers":${g.hdrs}}),${noProxySpread}},"argvAppend":[]`;
+  return replaceOnce(g.body, envTarget, envReplace, 'Pin selected Antigravity BYOK model in gateway /models discovery');
 }
 
 function buildGetCommandsReplacement(m) {
@@ -1186,9 +1702,15 @@ function patchAntigravityBoostBackend(source) {
       [m.nativeStatus.agyNativeDbCache.body, buildNativeDbCacheReplacement(m.nativeStatus.agyNativeDbCache), 'Expire WAL-backed or active Antigravity summary DB cache entries on Windows NTFS'],
       [m.nativeStatus.agyListNativeSessions.body, buildListNativeSessionsReplacement(m.nativeStatus.agyListNativeSessions), 'Stop reporting Antigravity Desktop/CLI sessions as running once SQLite marks them CASCADE_RUN_STATUS_IDLE'],
     ] : []),
+    ...(m.byokGateway ? [
+      [m.byokGateway.body, buildAgyByokGatewayReplacement(m.byokGateway), 'Pin selected Antigravity BYOK model first in /models discovery to bypass agy.EXE 32-slot placeholder cap without lowering max_completion_tokens'],
+    ] : []),
   ];
   for (const [before, after, label] of edits) {
     source = replaceOnce(source, before, after, label);
+  }
+  if (m.byokGateway) {
+    source = source + '\n' + buildAgyByokGatewayRuntime() + '\n';
   }
   return {
     source,
@@ -1204,6 +1726,7 @@ module.exports = {
   TRUSTED,
   balancedJsEnd,
   structuralFingerprintRegexSafe,
+  buildAgyByokGatewayRuntime,
   detectAntigravityBoostBackend,
   patchAntigravityBoostBackend,
 };

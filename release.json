@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "version": "4.8.7",
+  "version": "4.8.8",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
-      "sha256": "d5ff3538da3a91edf84bdd51207893ce2ba3c7b61d6be42490e2c71bc18a675b"
+      "sha256": "d357d843834baf0fd9de7e7953674b5173b65030cd30c779e960f04c4b00cfff"
     },
     {
       "path": "runtime/asar.cjs",
@@ -12,11 +12,11 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "c6c7323098646e2ac5a8aeaf79c29a3dd2c26be3fb81b650ee866d0d6ef50392"
+      "sha256": "5fac018f1d938395814d79d19c06079d8bf129481b51d2170f9c2df029ff51d4"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "cc9f685ed49fb17747ae5e1dc8face6d90efcbfcf66eb7a4f6d5864ee0644193"
+      "sha256": "80e7ef1ef8b8d7dff83e30de5e405f92c79f61532b30a67e1fbe9558f7dcdb86"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "44ecc64ee8c25ca44002b55755f7c27bb17a2edf4f5721ce7ca02c2e4af33366"
+      "sha256": "c95b50d9082f0bba53d1d72d9e8a4477c307f3abf1b79de04022b167a93c8ebd"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -76,7 +76,7 @@
     },
     {
       "path": "runtime/ultracode-backend.cjs",
-      "sha256": "43306b05caeb0371181b6ce20ff21df12daecfdf11e5b67f42f56eee7eb35846"
+      "sha256": "1724fdcdac3ec8b355263115ca81d05ec5ced431108458d30865d82f55d25505"
     },
     {
       "path": "runtime/ultracode-frontend.cjs",

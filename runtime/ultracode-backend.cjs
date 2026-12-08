@@ -8,8 +8,14 @@ const TRUSTED = {
     // 0.0.824 derives Qwen's valid effort rungs from its selected model.
     'a16305ccf3f20c2b13f1ebd68ab8b3bd2cc571dab3c58579dee49d3903b5e51a',
     // 0.0.854+ resolves OpenCode effort options from the model's supported set.
-    'f5e73090eda0a7184cdd1a42ac6680c9360b07133fcb04aba76d819c9f20a871'],
-  defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8'],
+    'f5e73090eda0a7184cdd1a42ac6680c9360b07133fcb04aba76d819c9f20a871',
+    // 0.0.881+ adds Grok alongside Codex inside the contextWindow setter branch.
+    // Removing only the grok branch yields f5e73090... verbatim.
+    'c566ff3abc7ab8d8a86d3cd817f77cb133af9e8037fecfe7f8f2a4f589fcd9b4'],
+  defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
+    // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
+    // Removing only the grok branch yields b2e434e5... verbatim.
+    'a35d82679d1534245b7634669c9e479d27f24e584cc6d5bd2bb882ea19245b7b'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -30,6 +36,9 @@ const TRUSTED = {
     // 0.0.868+ adds only MiniMax Code default-model normalization; removing
     // that branch yields the 0.0.863+ catalog fingerprint above verbatim.
     '541fef632181ca3bf3b3a647f5a67052da3ce7812ae4ed71aeb8e4e01211c1f0',
+    // 0.0.881+ adds only Grok's optional contextWindowOptions spread; removing
+    // that branch yields the 0.0.868+ catalog fingerprint above verbatim.
+    '95b49b71259e175d7ddfe0fa144dac9d95c0727b2b0fc203aa052cb997ba5787',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [
