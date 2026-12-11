@@ -359,7 +359,7 @@ test('0.0.877 Antigravity native status watch fixes stopped Desktop sessions, WA
   );
 });
 
-test('0.0.877 bundled-manager detects ABI 266, kit 4.8.9, and verifies Mira.exe fuse', t => {
+test('0.0.877 bundled-manager detects ABI 266, kit 4.8.10, and verifies Mira.exe fuse', t => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-877-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -371,7 +371,7 @@ test('0.0.877 bundled-manager detects ABI 266, kit 4.8.9, and verifies Mira.exe 
 
   const mgr = createBundledManager({ home: tmp });
   assert.ok(mgr);
-  assert.equal(KIT_VERSION, '4.8.9');
+  assert.equal(KIT_VERSION, '4.8.10');
   assert.equal(mgr.metadata().version, '0.0.877');
   assert.equal(mgr.metadata().abi, 266);
   assert.deepEqual(readArchiveFuse(resolveExecutable(resDir)), { embeddedAsarIntegrityValidation: false });

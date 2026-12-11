@@ -26,7 +26,12 @@ const TRUSTED = Object.freeze({
     // 0.0.881+: compact + native boost + swarm
     '22c964bd44496a2da0b129669e30776fdff14b74d533c5297443278596a22dc4',
   ],
-  hostGetCommands: ['a78469b6a6b4d46b97d1ac207a3462256554324fbbbf3b8c75cdf17e30896e6f'],
+  hostGetCommands: [
+    'a78469b6a6b4d46b97d1ac207a3462256554324fbbbf3b8c75cdf17e30896e6f',
+    // 0.0.887 fetches builtin/live commands and skills in parallel and lets
+    // local commands/skills take precedence over live-discovered commands.
+    '880c52e6fc659b4d0fb8cf4d730e11f38d018e5dca649f6bc4e88f035eb4023c',
+  ],
   agyNotification: [
     // 0.0.842
     'f8c43af22ba54d40d4bd9578800e319959a68955d7989253a4bff30c4492c2ba',
@@ -52,8 +57,10 @@ const TRUSTED = Object.freeze({
   ],
   agyListNativeSessions: ['2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b'],
   agyByokGateway: [
-    // 0.0.857–0.0.881 Antigravity BYOK gateway spawn contributor
+    // 0.0.857–0.0.883 Antigravity BYOK gateway spawn contributor
     '9b9aef9e9bab34734bbced2bacc653de0f287da96cb15fe2fc06f9a6caa5454e',
+    // 0.0.886–0.0.887 normalizes `models/` prefix on genai wire before modelOverride
+    '86445a5e3e9c78a1f0427f8797af42fe5ffd503502573696f3d16b24b3587b55',
   ],
 });
 
@@ -382,7 +389,7 @@ function detectAgyByokGateway(source, evidence) {
   if (!source.includes('Antigravity BYOK needs a Gemini API')) return null;
   const match = only(
     source,
-    regex(String.raw`(?<name>@ID)=async\((?<prov>@ID),(?<entry>@ID),(?<auth>@ID)\)=>\{let (?<wire>@ID)=(?<resolveWire>@ID)\(\k<prov>\);if\(!\k<wire>\)return\{\.\.\.(?<errObj>@ID),"detail":"Antigravity BYOK needs a Gemini API \(Google type\) endpoint, or an OpenAI-compatible one whose base ends in \/v1; "\+\k<prov>\["name"\]\+" \("\+\k<prov>\["kind"\]\+"\) is neither\."\};let (?<hdrs>@ID)=\{\.\.\.(?<hdrFn>@ID)\(\k<prov>,\k<entry>\)\};return \k<wire>\["wire"\]==="genai"&&\(\k<hdrs>\["x-goog-api-key"\]=\k<auth>\["value"\]\),(?<emitFn>@ID)\(\k<wire>\["wire"\],!\k<auth>\["plain"\]\),\{"env":\{\.\.\.(?<gwFn>@ID)\(await \k<auth>\["direct"\]\(\k<wire>\["base"\]\),\k<wire>\["wire"\]==="genai"\?"":\k<auth>\["value"\],\{"wire":\k<wire>\["wire"\],"headers":\k<hdrs>\}\)\},"argvAppend":\[\],"modelOverride":\k<entry>\["modelId"\],"detail":"Antigravity BYOK \\u2192 "\+\k<prov>\["name"\]\+" \/ "\+\k<entry>\["modelId"\]\+" \("\+(?<labelFn>@ID)\(\k<prov>\)\+", gateway wire "\+\k<wire>\["wire"\]\+"\)"\}\}`),
+    regex(String.raw`(?<name>@ID)=async\((?<prov>@ID),(?<entry>@ID),(?<auth>@ID)\)=>\{let (?<wire>@ID)=(?<resolveWire>@ID)\(\k<prov>\);if\(!\k<wire>\)return\{\.\.\.(?<errObj>@ID),"detail":"Antigravity BYOK needs a Gemini API \(Google type\) endpoint, or an OpenAI-compatible one whose base ends in \/v1; "\+\k<prov>\["name"\]\+" \("\+\k<prov>\["kind"\]\+"\) is neither\."\};let (?<hdrs>@ID)=\{\.\.\.(?<hdrFn>@ID)\(\k<prov>,\k<entry>\)\};(?:return \k<wire>\["wire"\]==="genai"&&\(\k<hdrs>\["x-goog-api-key"\]=\k<auth>\["value"\]\),(?<emitFnOld>@ID)\(\k<wire>\["wire"\],!\k<auth>\["plain"\]\),\{"env":\{\.\.\.(?<gwFnOld>@ID)\(await \k<auth>\["direct"\]\(\k<wire>\["base"\]\),\k<wire>\["wire"\]==="genai"\?"":\k<auth>\["value"\],\{"wire":\k<wire>\["wire"\],"headers":\k<hdrs>\}\)\},"argvAppend":\[\],"modelOverride":\k<entry>\["modelId"\],"detail":"Antigravity BYOK \\u2192 "\+\k<prov>\["name"\]\+" \/ "\+\k<entry>\["modelId"\]\+" \("\+(?<labelFnOld>@ID)\(\k<prov>\)\+", gateway wire "\+\k<wire>\["wire"\]\+"\)"\}|\k<wire>\["wire"\]==="genai"&&\(\k<hdrs>\["x-goog-api-key"\]=\k<auth>\["value"\]\),(?<emitFnNew>@ID)\(\k<wire>\["wire"\],!\k<auth>\["plain"\]\);let (?<modelVar>@ID)=\k<wire>\["wire"\]==="genai"\?(?<normFn>@ID)\(\k<entry>\["modelId"\]\):\k<entry>\["modelId"\];return\{"env":\{\.\.\.(?<gwFnNew>@ID)\(await \k<auth>\["direct"\]\(\k<wire>\["base"\]\),\k<wire>\["wire"\]==="genai"\?"":\k<auth>\["value"\],\{"wire":\k<wire>\["wire"\],"headers":\k<hdrs>\}\)\},"argvAppend":\[\],"modelOverride":\k<modelVar>,"detail":"Antigravity BYOK \\u2192 "\+\k<prov>\["name"\]\+" \/ "\+\k<modelVar>\+" \("\+(?<labelFnNew>@ID)\(\k<prov>\)\+", gateway wire "\+\k<wire>\["wire"\]\+"\)"\})\}`),
     'Antigravity BYOK gateway spawn contributor'
   );
   const body = match[0];
@@ -403,7 +410,14 @@ function detectAgyByokGateway(source, evidence) {
       }
     );
   }
-  return { ...match.groups, body };
+  return {
+    ...match.groups,
+    emitFn: match.groups.emitFnOld || match.groups.emitFnNew,
+    gwFn: match.groups.gwFnOld || match.groups.gwFnNew,
+    labelFn: match.groups.labelFnOld || match.groups.labelFnNew,
+    modelVar: match.groups.modelVar || null,
+    body,
+  };
 }
 
 function detectAntigravityBoostBackend(source) {
@@ -1204,7 +1218,8 @@ function buildAgyByokGatewayRuntime() {
 
 function buildAgyByokGatewayReplacement(g) {
   const directExpr = `await ${g.auth}["direct"](${g.wire}["base"])`;
-  const pinnedExpr = `await globalThis.__mirasimAgyByokPin(${directExpr},${g.entry}["modelId"],${g.wire}["wire"],${g.prov}["id"])`;
+  const modelExpr = g.modelVar || `${g.entry}["modelId"]`;
+  const pinnedExpr = `await globalThis.__mirasimAgyByokPin(${directExpr},${modelExpr},${g.wire}["wire"],${g.prov}["id"])`;
   const noProxySpread = `...${g.auth}["plain"]?(()=>{let _np=globalThis.__mirasimAgyByokPin["mergeLoopbackNoProxy"](process["env"]["NO_PROXY"]??process["env"]["no_proxy"]);return{"NO_PROXY":_np,"no_proxy":_np}})():{}`;
   const envTarget = `{"env":{...${g.gwFn}(${directExpr},${g.wire}["wire"]==="genai"?"":${g.auth}["value"],{"wire":${g.wire}["wire"],"headers":${g.hdrs}})},"argvAppend":[]`;
   const envReplace = `{"env":{/* ${MARKER}:byok-pin */...${g.gwFn}(${pinnedExpr},${g.wire}["wire"]==="genai"?"":${g.auth}["value"],{"wire":${g.wire}["wire"],"headers":${g.hdrs}}),${noProxySpread}},"argvAppend":[]`;

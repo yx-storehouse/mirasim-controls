@@ -11,7 +11,11 @@ const TRUSTED = {
     'f5e73090eda0a7184cdd1a42ac6680c9360b07133fcb04aba76d819c9f20a871',
     // 0.0.881+ adds Grok alongside Codex inside the contextWindow setter branch.
     // Removing only the grok branch yields f5e73090... verbatim.
-    'c566ff3abc7ab8d8a86d3cd817f77cb133af9e8037fecfe7f8f2a4f589fcd9b4'],
+    'c566ff3abc7ab8d8a86d3cd817f77cb133af9e8037fecfe7f8f2a4f589fcd9b4',
+    // 0.0.883–0.0.887 resolves the active model override when model is omitted
+    // and reads profile/BYOK effort lists before native defaults. Removing only
+    // those two effort-lookup clauses yields c566ff3a... verbatim.
+    'df2cdcf7a8d4a326f9142a9ca92bf82322dd2ab03972061cc160d3189d8ec575'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
@@ -39,6 +43,9 @@ const TRUSTED = {
     // 0.0.881+ adds only Grok's optional contextWindowOptions spread; removing
     // that branch yields the 0.0.868+ catalog fingerprint above verbatim.
     '95b49b71259e175d7ddfe0fa144dac9d95c0727b2b0fc203aa052cb997ba5787',
+    // 0.0.883–0.0.887 drops only CodeBuddy's retired modelsUnread spread;
+    // restoring that branch yields the 0.0.881 catalog fingerprint above verbatim.
+    'cbc7eef6b381aa661b5fa876b627a57fe010bfcf83eac9c31bf4a67bd27ed795',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [

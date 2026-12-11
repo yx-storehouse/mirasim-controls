@@ -47,7 +47,7 @@ function detectPowertoolsFrontend(source) {
   const workMatch = busyTail.match(regex(String.raw`working:(?<submitting>@ID)\|\|(?<sending>@ID)\|\|@ID`, ''));
   const barMatch = only(
     source,
-    regex(String.raw`sessionKey:(?<sessionKey>@ID)\?\?null\}\),@ID\.jsx\("div",\{className:"ml-auto flex shrink-0",children:@ID\.jsx\(@ID,\{gauge:(?<gauge>@ID),t:@ID,form:"bar"\}\)\}\)`),
+    regex(String.raw`sessionKey:(?<sessionKey>@ID)\?\?null\}\)(?:,@ID\.jsx\("div",\{className:"ml-auto flex shrink-0",children:@ID\.jsx\(@ID,\{gauge:(?<gaugeOld>@ID),t:@ID,form:"bar"\}\)\}\)|\]\}\),(?<gaugeNew>@ID)&&@ID\.jsx\("div",\{className:"flex shrink-0","data-composer":"session-git-right",children:@ID\.jsx\(@ID,\{gauge:\k<gaugeNew>,t:@ID,form:"bar"\}\)\}\))`),
     'Composer sessionKey and context gauge anchor'
   );
 
@@ -85,7 +85,7 @@ function detectPowertoolsFrontend(source) {
       submittingVar: workMatch?.groups?.submitting || null,
       sendingVar: workMatch?.groups?.sending || null,
       sessionKeyVar: barMatch.groups.sessionKey,
-      gaugeVar: barMatch.groups.gauge,
+      gaugeVar: barMatch.groups.gaugeOld || barMatch.groups.gaugeNew,
       spacerIndex: spacerAbsIndex,
       spacerText: spacerMatch.groups.spacer,
       portalObj,
