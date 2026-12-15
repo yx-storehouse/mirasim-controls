@@ -46,6 +46,10 @@ const TRUSTED = {
     // 0.0.883–0.0.887 drops only CodeBuddy's retired modelsUnread spread;
     // restoring that branch yields the 0.0.881 catalog fingerprint above verbatim.
     'cbc7eef6b381aa661b5fa876b627a57fe010bfcf83eac9c31bf4a67bd27ed795',
+    // 0.0.896 adds agent default fallback, Antigravity model normalization, and
+    // cloud-route defaultModel suppression; removing those three clauses yields
+    // cbc7eef6... verbatim.
+    '1bf05f137e5e5186a8792a047b06740964673f915e7dd55f16736189a7f6027c',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [
@@ -68,7 +72,10 @@ const TRUSTED = {
   merge: ['b109e8c1023f6b376a3de8b0edb98902dc7483b0575ae9db5af4eca5cfe579c8',
     '9a1a677a0808c42ba20df2a7d6bdab4e4552fd92cddc5bdba6f984040cb8ef5d',
     // 0.0.824 adds ordered, deduplicated volatile-value propagation.
-    '900312d990494f6a5ff3712c9f77546e350e2b1625af9f2b78adbe915cde70de'],
+    '900312d990494f6a5ff3712c9f77546e350e2b1625af9f2b78adbe915cde70de',
+    // 0.0.896 adds pathAppend alongside pathPrepend and Windows Path fallback;
+    // env, extraArgs, configOverrides and volatile merging stay unchanged.
+    '991e2529d48255b138a3cc78603430ef5ebe64b88efc5047f767f969d0b0caba'],
 };
 const RESPONSIBILITIES = {
   setter: 'Agent defaults validation and persistence',

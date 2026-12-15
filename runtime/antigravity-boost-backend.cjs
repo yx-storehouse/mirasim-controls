@@ -42,9 +42,17 @@ const TRUSTED = Object.freeze({
   agySubagentFold: ['3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591'],
   agySubagentWatch: ['52e278dfe227391db8589b5cc9bfdd82b581f074f286b7ee711d08a088b7c02e'],
   agySubagentHistory: ['fbb654344aa59e515c4436f22c78b7811bad0cdeefe995f3742c0495d94397f1'],
-  hostSubagentReaders: ['d314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec'],
+  hostSubagentReaders: [
+    'd314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec',
+    // 0.0.896 adds native snapByKey/composeHistory trail fallback for non-Claude agents
+    'e90e89633caf772c5502ab1054c4f9f4beca7fef2c49356eaf3962d21b2a188a',
+  ],
   agyToolDetailReader: ['5482a00bbe890803134f33757fbaa4079e4d46ffe2ba663cc69fb11850e70d29'],
-  agyTailStatus: ['63dfd38fb4aa7890fb21e04d81b280d055693a964ba99c7dfa214aadca68f579'],
+  agyTailStatus: [
+    '63dfd38fb4aa7890fb21e04d81b280d055693a964ba99c7dfa214aadca68f579',
+    // 0.0.896 natively marks GENERIC+CANCELED steps as idle; patch replacement stays a strict superset
+    'f970864e33f7ef04db5c7e697e0289a3ca07ab129b1c026f53f8d8d5dabeb04b',
+  ],
   agyNativeDbCache: [
     // 0.0.875–0.0.877 inline Map cache
     '7e54ad9348db18137bb0ee9c5e0d473ec9a8a30b5c346f5654db6a76b7c3a10f',
@@ -55,7 +63,11 @@ const TRUSTED = Object.freeze({
     // 0.0.881+ shared signature-keyed SQLite cache (S5)
     '00b3aff342c458a3f50116fddbf8e7f949e9832b6af25047595283293cfc4a15',
   ],
-  agyListNativeSessions: ['2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b'],
+  agyListNativeSessions: [
+    '2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b',
+    // 0.0.896 extracts the shared status mapper called by both sync and async session listers
+    '2990770e777bad9814aefc93ad78a0da99eb265210383e6e2530b642bfb17fa9',
+  ],
   agyByokGateway: [
     // 0.0.857–0.0.883 Antigravity BYOK gateway spawn contributor
     '9b9aef9e9bab34734bbced2bacc653de0f287da96cb15fe2fc06f9a6caa5454e',
@@ -338,23 +350,56 @@ function detectAgyNativeStatusWatch(source, evidence) {
     );
   }
 
-  const listMatch = only(
-    source,
-    regex(String.raw`function (?<name>@ID)\((?<dirArg>@ID),(?<optArg>@ID)=\{\}\)\{let @ID=@ID\(\k<optArg>\["home"\]\);@ID\(@ID\);let @ID=@ID\(\k<dirArg>\),@ID=new Set,@ID=\[\];for\(let @ID of @ID\)for\(let @ID of ${escape(agyNativeDbCache.name)}\(@ID,@ID\)\?\.\["byWorkdir"\]\["get"\]\(@ID\)\?\?\[\]\)`),
-    'Antigravity native sessions lister'
-  );
-  const bodyBrace = source.indexOf('){', listMatch.index);
-  const agyListNativeSessions = {
-    ...listMatch.groups,
-    body: extractBlockAt(source, listMatch.index, bodyBrace < 0 ? listMatch.index : bodyBrace + 1),
-  };
-  const tailEvalMatch = only(
-    agyListNativeSessions.body,
-    regex(String.raw`let (?<dilVar>@ID)=(?<trFileVar>@ID)&&(?<trStatVar>@ID)\?(?<dilFn>@ID)\(\k<trFileVar>,\k<trStatVar>\):null,(?<dbRunVar>@ID)=(?<metaVar>@ID)\["status"\]==="CASCADE_RUN_STATUS_RUNNING"\|\|\k<metaVar>\["notFullyIdle"\],(?<runVar>@ID)=false,(?<srcVar>@ID)="transcript",(?<staleVar>@ID);\k<dilVar>&&\k<trStatVar>\?\k<dilVar>\["tailState"\]==="running"\?(?<nowVar>@ID)-\k<trStatVar>\["mtimeMs"\]<(?<quVar>@ID)\?\(\k<runVar>=true,\k<staleVar>=\k<trStatVar>\["mtimeMs"\]\+\k<quVar>\):\k<srcVar>="mtime":\k<dilVar>\["tailState"\]===null&&\k<dbRunVar>&&\k<nowVar>-(?<updVar>@ID)<\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\):\k<dbRunVar>&&\k<nowVar>-\k<updVar><\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\);`),
-    'Antigravity native sessions running status check'
-  );
-  agyListNativeSessions.tailAnchor = tailEvalMatch[0];
-  agyListNativeSessions.tailGroups = tailEvalMatch.groups;
+  const inlineListMatches = [
+    ...source.matchAll(
+      regex(String.raw`function (?<name>@ID)\((?<dirArg>@ID),(?<optArg>@ID)=\{\}\)\{let @ID=@ID\(\k<optArg>\["home"\]\);@ID\(@ID\);let @ID=@ID\(\k<dirArg>\),@ID=new Set,@ID=\[\];for\(let @ID of @ID\)for\(let @ID of ${escape(agyNativeDbCache.name)}\(@ID,@ID\)\?\.\["byWorkdir"\]\["get"\]\(@ID\)\?\?\[\]\)`)
+    ),
+  ];
+  const mapperMatches = [
+    ...source.matchAll(
+      regex(String.raw`function (?<name>@ID)\(\{meta:(?<metaVar>@ID),trStat:(?<trStatVar>@ID),updatedMs:(?<updVar>@ID)\},(?<dilVar>@ID),(?<nowVar>@ID)\)\{let (?<dbRunVar>@ID)=\k<metaVar>\["status"\]==="CASCADE_RUN_STATUS_RUNNING"\|\|\k<metaVar>\["notFullyIdle"\],(?<runVar>@ID)=false,(?<srcVar>@ID)="transcript",(?<staleVar>@ID);`)
+    ),
+  ];
+  let agyListNativeSessions;
+  if (inlineListMatches.length === 1 && mapperMatches.length === 0) {
+    const listMatch = inlineListMatches[0];
+    const bodyBrace = source.indexOf('){', listMatch.index);
+    agyListNativeSessions = {
+      mode: 'inline',
+      ...listMatch.groups,
+      body: extractBlockAt(source, listMatch.index, bodyBrace < 0 ? listMatch.index : bodyBrace + 1),
+    };
+    const tailEvalMatch = only(
+      agyListNativeSessions.body,
+      regex(String.raw`let (?<dilVar>@ID)=(?<trFileVar>@ID)&&(?<trStatVar>@ID)\?(?<dilFn>@ID)\(\k<trFileVar>,\k<trStatVar>\):null,(?<dbRunVar>@ID)=(?<metaVar>@ID)\["status"\]==="CASCADE_RUN_STATUS_RUNNING"\|\|\k<metaVar>\["notFullyIdle"\],(?<runVar>@ID)=false,(?<srcVar>@ID)="transcript",(?<staleVar>@ID);\k<dilVar>&&\k<trStatVar>\?\k<dilVar>\["tailState"\]==="running"\?(?<nowVar>@ID)-\k<trStatVar>\["mtimeMs"\]<(?<quVar>@ID)\?\(\k<runVar>=true,\k<staleVar>=\k<trStatVar>\["mtimeMs"\]\+\k<quVar>\):\k<srcVar>="mtime":\k<dilVar>\["tailState"\]===null&&\k<dbRunVar>&&\k<nowVar>-(?<updVar>@ID)<\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\):\k<dbRunVar>&&\k<nowVar>-\k<updVar><\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=\k<updVar>\+\k<quVar>\);`),
+      'Antigravity native sessions running status check'
+    );
+    agyListNativeSessions.tailAnchor = tailEvalMatch[0];
+    agyListNativeSessions.tailGroups = tailEvalMatch.groups;
+  } else if (mapperMatches.length === 1 && inlineListMatches.length === 0) {
+    const mapperMatch = mapperMatches[0];
+    const bodyBrace = source.indexOf('){', mapperMatch.index);
+    agyListNativeSessions = {
+      mode: 'mapper',
+      ...mapperMatch.groups,
+      body: extractBlockAt(source, mapperMatch.index, bodyBrace < 0 ? mapperMatch.index : bodyBrace + 1),
+    };
+    const tailEvalMatch = only(
+      agyListNativeSessions.body,
+      regex(String.raw`let (?<dbRunVar>@ID)=${escape(mapperMatch.groups.metaVar)}\["status"\]==="CASCADE_RUN_STATUS_RUNNING"\|\|${escape(mapperMatch.groups.metaVar)}\["notFullyIdle"\],(?<runVar>@ID)=false,(?<srcVar>@ID)="transcript",(?<staleVar>@ID);${escape(mapperMatch.groups.dilVar)}&&${escape(mapperMatch.groups.trStatVar)}\?${escape(mapperMatch.groups.dilVar)}\["tailState"\]==="running"\?${escape(mapperMatch.groups.nowVar)}-${escape(mapperMatch.groups.trStatVar)}\["mtimeMs"\]<(?<quVar>@ID)\?\(\k<runVar>=true,\k<staleVar>=${escape(mapperMatch.groups.trStatVar)}\["mtimeMs"\]\+\k<quVar>\):\k<srcVar>="mtime":${escape(mapperMatch.groups.dilVar)}\["tailState"\]===null&&\k<dbRunVar>&&${escape(mapperMatch.groups.nowVar)}-${escape(mapperMatch.groups.updVar)}<\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=${escape(mapperMatch.groups.updVar)}\+\k<quVar>\):\k<dbRunVar>&&${escape(mapperMatch.groups.nowVar)}-${escape(mapperMatch.groups.updVar)}<\k<quVar>&&\(\k<runVar>=true,\k<staleVar>=${escape(mapperMatch.groups.updVar)}\+\k<quVar>\);`),
+      'Antigravity native sessions mapper running status check'
+    );
+    agyListNativeSessions.tailAnchor = tailEvalMatch[0];
+    agyListNativeSessions.tailGroups = {
+      ...mapperMatch.groups,
+      ...tailEvalMatch.groups,
+    };
+  } else {
+    fail(
+      'antigravity-boost-structure-mismatch',
+      `Antigravity native sessions lister: expected one match, found ${inlineListMatches.length + mapperMatches.length}`
+    );
+  }
 
   const nativeChecked = {
     agyTailStatus,
@@ -618,12 +663,13 @@ function detectAntigravityBoostBackend(source) {
   // 8. host["readSubAgentTrail"] & host["readSubAgentReport"]
   const readersMatch = only(
     source,
-    regex(String.raw`async\["readSubAgentTrail"\]\((?<s1>@ID),(?<a1>@ID)\)\{let\{agent:(?<ag1>@ID)\}=(?<parseKey>@ID)\(\k<s1>\);return \k<ag1>!=="claude"\?null:(?<claudeTrail>@ID)\(await this\["nativeWorkdirForSession"\]\(\k<s1>\),await this\["nativeIdForSession"\]\(\k<s1>\),\k<a1>\)\}async\["readSubAgentReport"\]\((?<s2>@ID),(?<c2>@ID)\)\{let\{agent:(?<ag2>@ID)\}=\k<parseKey>\(\k<s2>\);return \k<ag2>!=="claude"\?null:(?<claudeReport>@ID)\(await this\["nativeIdForSession"\]\(\k<s2>\),await this\["nativeWorkdirForSession"\]\(\k<s2>\),(?<osMod>@ID)\["default"\]\["homedir"\]\(\),\k<c2>\)\}`),
+    regex(String.raw`async\["readSubAgentTrail"\]\((?<s1>@ID),(?<a1>@ID)\)\{let\{agent:(?<ag1>@ID)\}=(?<parseKey>@ID)\(\k<s1>\);(?:return \k<ag1>!=="claude"\?null:(?<claudeTrail>@ID)\(await this\["nativeWorkdirForSession"\]\(\k<s1>\),await this\["nativeIdForSession"\]\(\k<s1>\),\k<a1>\)|if\(\k<ag1>==="claude"\)\{let (?<trRes>@ID)=(?<claudeTrail2>@ID)\(await this\["nativeWorkdirForSession"\]\(\k<s1>\),await this\["nativeIdForSession"\]\(\k<s1>\),\k<a1>\);if\(\k<trRes>\)return \k<trRes>\}let (?<snapHit>@ID)=this\["snapByKey"\]\["get"\]\(\k<s1>\)\?\.\["snap"\]\["subAgents"\]\?\.\["find"\]\(@ID=>@ID\["id"\]===\k<a1>\);if\(\k<snapHit>\?\.\["tools"\]\["length"\]\)return \k<snapHit>\["tools"\];let\{turns:(?<turnsVar>@ID)\}=await this\["composeHistory"\]\(\k<s1>\);for\(let (?<ti>@ID)=\k<turnsVar>\["length"\]-1;\k<ti>>=0;\k<ti>-=1\)\{let (?<histHit>@ID)=\k<turnsVar>\[\k<ti>\]\["subAgents"\]\?\.\["find"\]\(@ID=>@ID\["id"\]===\k<a1>\);if\(\k<histHit>\?\.\["tools"\]\["length"\]\)return \k<histHit>\["tools"\]\}return null)\}async\["readSubAgentReport"\]\((?<s2>@ID),(?<c2>@ID)\)\{let\{agent:(?<ag2>@ID)\}=\k<parseKey>\(\k<s2>\);return \k<ag2>!=="claude"\?null:(?<claudeReport>@ID)\(await this\["nativeIdForSession"\]\(\k<s2>\),await this\["nativeWorkdirForSession"\]\(\k<s2>\),(?<osMod>@ID)\["default"\]\["homedir"\]\(\),\k<c2>\)\}`),
     'Host subagent trail and report readers'
   );
   const hostSubagentReaders = {
     name: 'readSubAgentTrail/Report',
     ...readersMatch.groups,
+    claudeTrail: readersMatch.groups.claudeTrail || readersMatch.groups.claudeTrail2,
     body: readersMatch[0],
   };
 
@@ -808,11 +854,12 @@ function buildNativeDbCacheReplacement(c) {
 
 function buildListNativeSessionsReplacement(l) {
   const g = l.tailGroups;
+  const header = l.mode === 'mapper'
+    ? `let ${g.dbRunVar}=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_RUNNING"||${g.metaVar}["notFullyIdle"],${g.runVar}=false,${g.srcVar}="transcript",${g.staleVar};`
+    : `let ${g.dilVar}=${g.trFileVar}&&${g.trStatVar}?${g.dilFn}(${g.trFileVar},${g.trStatVar}):null,${g.dbRunVar}=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_RUNNING"||${g.metaVar}["notFullyIdle"],${g.runVar}=false,${g.srcVar}="transcript",${g.staleVar};`;
   const fixedBlock =
     `/* ${MARKER}:native-idle */` +
-    `let ${g.dilVar}=${g.trFileVar}&&${g.trStatVar}?${g.dilFn}(${g.trFileVar},${g.trStatVar}):null,` +
-    `${g.dbRunVar}=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_RUNNING"||${g.metaVar}["notFullyIdle"],` +
-    `${g.runVar}=false,${g.srcVar}="transcript",${g.staleVar};` +
+    header +
     `let _mirasimDbIdle=${g.metaVar}["status"]==="CASCADE_RUN_STATUS_IDLE"&&!${g.metaVar}["notFullyIdle"];` +
     `if(${g.dilVar}&&${g.trStatVar}){` +
     `if(${g.dilVar}["tailState"]==="running"){` +
@@ -1604,12 +1651,12 @@ function buildReadersReplacement(m) {
   const agyTrailBranch =
     `if(${r.ag1}==="antigravity"){` +
     `${m.pniInit}();let _nid=await this["nativeIdForSession"](${r.s1}),_hm=${r.osMod}["default"]["homedir"](),_res=${trailResolve};` +
-    `if(!_res?.["child"])return null;` +
+    `if(_res?.["child"]){` +
     `let _dir=${pathMod}["default"]["join"](${yw}(_res["child"],_hm),"logs"),_f=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_c=${pathMod}["default"]["join"](_dir,"transcript.jsonl"),_pick=_c;` +
     `try{if(${fsMod}["default"]["existsSync"](_f)&&${fsMod}["default"]["statSync"](_f)["size"]<=12*1024*1024)_pick=_f}catch{}` +
     `let _sub=${bi.makeSub}(${r.a1},_res["args"]??{}),_fold=new ${o.name}(_sub,_res["child"],_res["parent"]??_nid,_pick,${smt}(_hm),${eni});` +
     `try{if(${fsMod}["default"]["statSync"](_pick)["size"]<=16*1024*1024)_fold["read"]()}catch{}` +
-    `return _sub["tools"]["length"]?_sub["tools"]:null}` ;
+    `if(_sub["tools"]["length"])return _sub["tools"]}}` ;
 
   const agyReportBranch =
     `if(${r.ag2}==="antigravity"){` +
@@ -1636,10 +1683,21 @@ function buildReadersReplacement(m) {
     `}}}catch{}` +
     `return _trim(_told??_words)}` ;
 
-  return (
-    `async["readSubAgentTrail"](${r.s1},${r.a1}){/* ${MARKER}:subagent-readers */let{agent:${r.ag1}}=${r.parseKey}(${r.s1});${agyTrailBranch}return ${r.ag1}!=="claude"?null:${r.claudeTrail}(await this["nativeWorkdirForSession"](${r.s1}),await this["nativeIdForSession"](${r.s1}),${r.a1})}` +
-    `async["readSubAgentReport"](${r.s2},${r.c2}){let{agent:${r.ag2}}=${r.parseKey}(${r.s2});${agyReportBranch}return ${r.ag2}!=="claude"?null:${r.claudeReport}(await this["nativeIdForSession"](${r.s2}),await this["nativeWorkdirForSession"](${r.s2}),${r.osMod}["default"]["homedir"](),${r.c2})}`
+  const trailHead = `async["readSubAgentTrail"](${r.s1},${r.a1}){let{agent:${r.ag1}}=${r.parseKey}(${r.s1});`;
+  const reportHead = `async["readSubAgentReport"](${r.s2},${r.c2}){let{agent:${r.ag2}}=${r.parseKey}(${r.s2});`;
+  let updated = replaceOnce(
+    r.body,
+    trailHead,
+    `async["readSubAgentTrail"](${r.s1},${r.a1}){/* ${MARKER}:subagent-readers */let{agent:${r.ag1}}=${r.parseKey}(${r.s1});${agyTrailBranch}`,
+    'Inject Antigravity subagent trail reader'
   );
+  updated = replaceOnce(
+    updated,
+    reportHead,
+    `async["readSubAgentReport"](${r.s2},${r.c2}){let{agent:${r.ag2}}=${r.parseKey}(${r.s2});${agyReportBranch}`,
+    'Inject Antigravity subagent report reader'
+  );
+  return updated;
 }
 
 function buildLyiReplacement(m) {

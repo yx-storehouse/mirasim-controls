@@ -19,6 +19,8 @@ const TRUSTED = {
     // 863/864 mounts the sheet route inline inside data-composer="controls"
     // using `flex min-w-0 flex-1` instead of `flex w-full`.
     'b0c87327f9eb2d9e3978be67dc315c45ba2c130e5b3b8098c8bce6fceeb0f59d',
+    // 896 generalizes ultra styling to effort tone helper and ignores portal clicks bubbling onto the strip.
+    'b147c0cbbb4376ccb000ae91a43a37e41fdf425aefa27bd56ce502f04331c8ea',
   ],
   select: [
     '56dcded26668cd0f3c848dd939c4eb4fac036435781fa340b42037976c27ff57',
@@ -35,6 +37,8 @@ const TRUSTED = {
     // 886/887 widens the listbox and wraps option labels when any option has a description,
     // and extracts the description className into a shared constant.
     '4df7b1cf2983a6c295eab721fec387cd8760c63e494bd1eacb49697b8f756bfb',
+    // 896 adds optional menuMaxHeight=420 prop and overflow-x-hidden on the listbox container.
+    'fa8c0b05ba7a519b1955e8d93731518af1d3d60f2a5923efb9492de5b773176c',
   ],
   request: [
     '66d0ec3ae961168f24ef7d347baeb33c80007301593b096cbb099b23d72e4383',
@@ -51,6 +55,8 @@ const TRUSTED = {
     '7c278610ed316db60d4b7f8138b814c020e481f0c591beb3a5fc507621b59036',
     // 854/856 renders optional native speed status rows in the Effort menu footer.
     '1d09ffde2d65def2c7242e28018d558bbe00972297deccd808364af3dac59945',
+    // 896 generalizes ultra effort tone styling to effort/muted props and tone helper.
+    '8e912015e698af80ccf255b16eb220622d84b2b2fd882b057f0b509fe95276b1',
   ],
   catalogEquality: 'f75e1a9fdfcf11edd50a23f44f40d62c93efd53db6a72d8123f81109480c7d6e',
   deduplicatedCatalog: [
@@ -180,7 +186,7 @@ function detectFrontendAssets(assets) {
   }
   const request = only(owner, regex(String.raw`function (?<request>@ID)\((?<client>@ID),(?<frame>@ID),(?<expected>@ID),(?<options>@ID)=\{\}\)\{const\{match:@ID,rejectOnError:@ID=!0,(?:matchError:@ID,)?timeoutMs:@ID=15e3\}=\k<options>;return new Promise\(`), 'Shared acknowledged request');
   trusted(owner, request.groups.request, 'request', catalogPath, evidence);
-  const select = only(owner, regex(String.raw`function (?<select>@ID)\(\{value:@ID,options:@ID,onChange:@ID,className:@ID,placeholder:@ID="—",disabled:@ID=!1,readOnly:@ID=!1,size:@ID="md",leading:@ID,mono:@ID=!1,variant:@ID="input",collapseWhenSingle:@ID=!0,align:@ID="start",valueContent:@ID,ariaLabel:@ID,menuMinWidth:@ID\}\)`), 'Shared Select');
+  const select = only(owner, regex(String.raw`function (?<select>@ID)\(\{value:@ID,options:@ID,onChange:@ID,className:@ID,placeholder:@ID="—",disabled:@ID=!1,readOnly:@ID=!1,size:@ID="md",leading:@ID,mono:@ID=!1,variant:@ID="input",collapseWhenSingle:@ID=!0,align:@ID="start",valueContent:@ID,ariaLabel:@ID,menuMinWidth:@ID(?:,menuMaxHeight:@ID=\d+)?\}\)`), 'Shared Select');
   trusted(owner, select.groups.select, 'select', catalogPath, evidence);
   const linked = name => linkedBinding(input, inputPath, owner, catalogPath, name, evidence);
   const symbols = { REACT: ui.react, JSX: ui.jsx, STORE: linked(catalog.groups.store), CONTEXT: linked(context.groups.hook), REQUEST: linked(request.groups.request), SELECT: linked(select.groups.select) };

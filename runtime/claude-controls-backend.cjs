@@ -32,7 +32,11 @@ const FAST_RESPONSIBILITIES = {
 // across those reviewed builds. Never change generic OAuth or proxy auth globally.
 const NATIVE_TRAFFIC_BYOK = 'f917061470703c1c16d0a945ed82dc41211c44b5cadeefee42f44325851d97e9';
 const NATIVE_TRAFFIC_DEFAULTS = '0a2caaa8e7bf96ca46842b1a5e541bbaf252694ba544f207ceb34d73f8fd2a8d';
+const NATIVE_THINKING_DEFAULTS = '59cf0a407581d1ce1c05ab6b96c04a6b5daf6e0e2e64be69aac5821ff7506f1d';
 const NATIVE_LARGE_CONTEXT_BYOK = 'de08a550b7ec947700f6fe578e7c10ea7fdda8302a8a17ad36941d5c90b64ea2';
+// 0.0.896 additionally spreads CLAUDE_CODE_THINKING_DISPLAY_UPDATES="0" on
+// non-official/bridge BYOK routes; removing only that spread yields de08a550... verbatim.
+const NATIVE_LARGE_CONTEXT_THINKING_BYOK = 'e6a9f4023b728cb0aa3a95a46ffade74a34618d87cf6f1a915de5d1f7ff188e1';
 const TRUSTED_LARGE_CONTEXT = {
   helper: 'f79f0cf1365fcdf82d2d9ea0b68129d372848c01e7f9feacb69697b19561708d',
   maximum: 'd1bcf8131c27983f003440d23ff72c16d7556beaf60e4b4f767b196d26ce2830',
@@ -45,7 +49,7 @@ const TRUSTED_LARGE_CONTEXT = {
 };
 const TRUSTED_NATIVE_AUTH = {
   byok: ['6709d34d2239b74ad4f3796d224d8325d4e89225508d61de3976b19a4ce53f90',
-    '5ce097d912732d97dba70796d09bca525420b4e8d3f35e9be775c5df686e70d3', NATIVE_TRAFFIC_BYOK, NATIVE_LARGE_CONTEXT_BYOK],
+    '5ce097d912732d97dba70796d09bca525420b4e8d3f35e9be775c5df686e70d3', NATIVE_TRAFFIC_BYOK, NATIVE_LARGE_CONTEXT_BYOK, NATIVE_LARGE_CONTEXT_THINKING_BYOK],
   credentials: ['269811bd1ccfc6ed7d9187ac62b94555f93d71b51247be6aac3b5726773176f0'],
   auth: ['1ae60d8f22d8204108bb80cf76c74481ea93b2c348507b30f487dafbae176d6e'],
   sealed: ['9606fa937f692bb3f509df37f58963b5118436943234a73fa4d98bf686f1899f'],
@@ -134,10 +138,24 @@ function detectClaudeNativeApiAuth(source) {
     });
   }
   const byokFingerprint = structuralFingerprint(byok.normalized);
-  if ([NATIVE_TRAFFIC_BYOK, NATIVE_LARGE_CONTEXT_BYOK].includes(byokFingerprint)) {
-    const contextCall = byokFingerprint === NATIVE_LARGE_CONTEXT_BYOK
-      ? String.raw`(?<largeContext>@ID)\(${escape(byok.profile)}\),` : '';
-    const defaultsCall = only(byok.body, regex(String.raw`Object\["assign"\]\(${escape(native.groups.env)},${contextCall}@ID\(${escape(byok.profile)}\["modelId"\]\),@ID,@ID,(?<defaults>@ID)\)`), 'Native Claude traffic-default binding').groups;
+  if ([NATIVE_TRAFFIC_BYOK, NATIVE_LARGE_CONTEXT_BYOK, NATIVE_LARGE_CONTEXT_THINKING_BYOK].includes(byokFingerprint)) {
+    const hasLargeContext = [NATIVE_LARGE_CONTEXT_BYOK, NATIVE_LARGE_CONTEXT_THINKING_BYOK].includes(byokFingerprint);
+    const hasThinkingDefaults = byokFingerprint === NATIVE_LARGE_CONTEXT_THINKING_BYOK;
+    const contextCall = hasLargeContext ? String.raw`(?<largeContext>@ID)\(${escape(byok.profile)}\),` : '';
+    const thinkingSlot = hasThinkingDefaults ? String.raw`(?<thinkingDefaults>@ID),` : '';
+    const defaultsCall = only(byok.body, regex(String.raw`Object\["assign"\]\(${escape(native.groups.env)},${contextCall}@ID\(${escape(byok.profile)}\["modelId"\]\),@ID,@ID,${thinkingSlot}(?<defaults>@ID)\)`), 'Native Claude traffic-default binding').groups;
+    if (hasThinkingDefaults) {
+      const thinkingName = defaultsCall.thinkingDefaults;
+      const thinkingDefaults = { name: thinkingName, body: only(source,
+        new RegExp(`(?<![$\\w])${escape(thinkingName)}=\\{[^{}]*\\}`, 'g'), 'Native Claude thinking-display default constant')[0] };
+      const thinkingFp = structuralFingerprint(thinkingDefaults.body);
+      if (thinkingFp !== NATIVE_THINKING_DEFAULTS) fail('claude-controls-unverified-structure', 'Native Claude thinking-display defaults changed; manual adaptation is required', {
+        family: 'native-auth-thinkingDefaults', responsibility: 'Native Claude thinking-display updates default',
+        function: thinkingName, expectedFingerprints: [NATIVE_THINKING_DEFAULTS], actualFingerprint: thinkingFp, fingerprint: thinkingFp,
+      });
+      metadata.thinkingDefaults = thinkingDefaults;
+      evidence.push({ family: 'native-auth-thinkingDefaults', function: thinkingName, fingerprint: thinkingFp });
+    }
     const defaultsName = defaultsCall.defaults;
     const defaults = { name: defaultsName, body: only(source,
       new RegExp(`(?<![$\\w])${escape(defaultsName)}=\\{[^{}]*\\}`, 'g'), 'Native Claude traffic-default constant')[0] };
