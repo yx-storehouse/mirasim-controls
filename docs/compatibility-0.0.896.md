@@ -1,7 +1,7 @@
-# Mira 0.0.896（ABI 286）适配说明（补丁 4.8.11）
+# Mira 0.0.896 / 0.0.898（ABI 286）适配说明（补丁 4.8.11 / 4.8.12）
 
-版本：`4.8.11`（沿用 `powertools-ui-v7` 功能集；已装 `4.8.9`/`4.8.10` 的旧版本无需重复覆盖，升级到 `0.0.896` 后直接安装）  
-兼容范围：Mirasim `0.0.842` / `0.0.854` / `0.0.856` / `0.0.857` / `0.0.859` + Mira `0.0.863`–`0.0.896`（ABI 255 / 257 / 259 / 263 / 265 / 266 / 274 / 278 / 279 / 286）
+版本：`4.8.12`（沿用 `powertools-ui-v7` 功能集；已装 `4.8.11` 的 `0.0.896` 保持 `installed` 无需重复覆盖，热更新或升级到 `0.0.898` 后直接安装）  
+兼容范围：Mirasim `0.0.842` / `0.0.854` / `0.0.856` / `0.0.857` / `0.0.859` + Mira `0.0.863`–`0.0.898`（ABI 255 / 257 / 259 / 263 / 265 / 266 / 274 / 278 / 279 / 286）
 
 ## 结构变化与适配明细
 
@@ -31,3 +31,12 @@ Codex 速度（`compat.cjs`）、Powertools 遥测后端（`powertools-backend.c
 - 真实 `0.0.886` / `0.0.887` / `0.0.896` 全量前后端补丁生成与 CommonJS / ESM `--check` 全部通过。
 - 隔离环境完成 `bundled:0.0.896` 安装 → 重复安装幂等跳过 → 原生 `0.0.896` `Mira.exe`（`ELECTRON_RUN_AS_NODE=1`）读取修补后 `app.asar` → SHA-256 逐字节原样恢复，以及 `cache:0.0.896` 安装/跳过/恢复全流程验证。
 - 新增单元测试 [tests/compat-0.0.896.test.cjs](../tests/compat-0.0.896.test.cjs)。
+
+## 补充：Mira 0.0.898（ABI 286，补丁 4.8.12）
+
+`0.0.898` 与 `0.0.896` 共用 ABI `286`，Codex 速度、Claude Native BYOK 认证与大上下文、Antigravity `/boost` 与 BYOK 32 槽位置顶、Powertools 前后端及全部 17 项分片前端锚点均原生兼容，仅在 [runtime/ultracode-backend.cjs](../runtime/ultracode-backend.cjs) 新增了独立的 `antigravityRunMode`（`acp` / `print`）持久化与目录字段：
+
+- `setter`（`vbr`，指纹 `385d5fb8...`）：移除 `antigravityRunMode` 校验持久化分支后与 `0.0.896` 指纹 `df2cdcf7...` 完全一致。
+- `defaults`（`Hit`，指纹 `d275f40d...`）：移除 `antigravityRunMode` 默认字段展开后与 `0.0.896` 指纹 `a35d8267...` 完全一致。
+- `catalog`（`NQi`，指纹 `d6ec5939...`）：移除 `antigravityRunMode` 目录字段展开后与 `0.0.896` 指纹 `1bf05f13...` 完全一致。
+- 已在真实 `0.0.898` 热更新缓存上完成全量前后端补丁、CommonJS / ESM `--check` 与隔离安装/重复跳过/SHA-256 逐字节恢复验收。

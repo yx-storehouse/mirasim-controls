@@ -131,19 +131,44 @@ test('0.0.896 Antigravity hostSubagentReaders and shared FOs status mapper finge
   assert.equal(runRow.running, true, 'RUNNING session must stay running');
 });
 
-test('0.0.896 (ABI 286) bundled-manager metadata, fuse check, and kit 4.8.11', t => {
-  assert.equal(KIT_VERSION, '4.8.11');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-896-bundled-'));
-  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-  const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');
-  fs.mkdirSync(resDir, { recursive: true });
-  fs.writeFileSync(path.join(resDir, 'app.asar'), makeFakeAsar('0.0.896', 286));
-  fs.writeFileSync(path.join(resDir, 'server-main.cjs'), '// 0.0.896');
-  fs.writeFileSync(path.join(path.dirname(resDir), 'Mira.exe'), makeFakeElectronExe(0x30));
+test('0.0.896 (ABI 286) and 0.0.898 (ABI 286) bundled-manager metadata, fuse check, and kit 4.8.12', t => {
+  assert.equal(KIT_VERSION, '4.8.12');
+  for (const version of ['0.0.896', '0.0.898']) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `mira-${version}-bundled-`));
+    t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+    const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');
+    fs.mkdirSync(resDir, { recursive: true });
+    fs.writeFileSync(path.join(resDir, 'app.asar'), makeFakeAsar(version, 286));
+    fs.writeFileSync(path.join(resDir, 'server-main.cjs'), `// ${version}`);
+    fs.writeFileSync(path.join(path.dirname(resDir), 'Mira.exe'), makeFakeElectronExe(0x30));
 
-  const mgr = createBundledManager({ home: tmp });
-  assert.ok(mgr);
-  assert.equal(mgr.metadata().version, '0.0.896');
-  assert.equal(mgr.metadata().abi, 286);
-  assert.deepEqual(readArchiveFuse(resolveExecutable(resDir)), { embeddedAsarIntegrityValidation: false });
+    const mgr = createBundledManager({ home: tmp });
+    assert.ok(mgr);
+    assert.equal(mgr.metadata().version, version);
+    assert.equal(mgr.metadata().abi, 286);
+    assert.deepEqual(readArchiveFuse(resolveExecutable(resDir)), { embeddedAsarIntegrityValidation: false });
+  }
+});
+
+test('0.0.898 ultracode setter, defaults, and catalog fingerprints match exact antigravityRunMode diff against 0.0.896', () => {
+  const setter898 = 'function vbr(b10,c10){if(!bOe["has"](b10))throw new Error("agent \'"+b10+"\' has no persistable native defaults");if(b10!=="claude"&&c10["accessMode"]!==void 0)throw new Error("accessMode applies to claude only");if(c10["approvalMode"]!==void 0&&!lqt(b10))throw new Error("approvalMode does not apply to "+b10);if(b10!=="claude"&&(c10["askTool"]!==void 0||c10["planMode"]!==void 0))throw new Error("askTool / planMode apply to claude only");if(c10["thinkingDisplay"]!==void 0&&!q7[b10])throw new Error("agent \'"+b10+"\' has no thinking-display knob");if(c10["outputStyle"]!==void 0&&!Q7[b10])throw new Error("agent \'"+b10+"\' has no output-style knob");if(c10["autoCompactPercent"]!==void 0&&!_me[b10])throw new Error("agent \'"+b10+"\' has no auto-compact knob");if(c10["defaultSubAgent"]!==void 0&&!Pme[b10])throw new Error("agent \'"+b10+"\' has no default-subagent knob");if(c10["effort"]!=null&&c10["effort"]["trim"]()){let j5=c10["model"]?.["trim"]()||(c10["model"]===void 0?pL(b10):null)||Hit(b10)?.["model"],k8=b10==="codex"&&j5?qOe()[j5]:void 0,m10=xn(j5)?Cpr(b10,j5):k8?.["length"]?k8:b10==="qwen"?(Xnt(j5)?.["rungs"]??[])["map"](p10=>({"id":p10})):b10==="opencode"?fEi(j5)??[{"id":c10["effort"]["trim"]()["toLowerCase"]()}]:Jp(b10,j5);if(!m10["length"])c10={...c10,"effort":void 0};else{if(!m10["some"](p10=>p10["id"]===c10["effort"]["trim"]()["toLowerCase"]()))throw new Error("invalid effort \'"+c10["effort"]+"\' for "+b10)}}let d10={...fe()},{model:f10,effort:g9}=t6[b10];if(c10["model"]!==void 0&&(d10[f10]=c10["model"]?.["trim"]()||void 0),c10["effort"]!==void 0&&g9&&(d10[g9]=c10["effort"]?.["trim"]()["toLowerCase"]()||void 0),c10["accessMode"]!==void 0&&(d10["claudeAccessMode"]=c10["accessMode"]),c10["approvalMode"]!==void 0){let p10=Cde[b10];p10&&(d10[p10]=c10["approvalMode"])}if(c10["thinkingDisplay"]!==void 0&&(d10["showThinkingByAgent"]=bXe(d10,{[b10]:c10["thinkingDisplay"]==="summarized"})),c10["askTool"]!==void 0&&(d10["claudeAskTool"]=c10["askTool"]||void 0),c10["planMode"]!==void 0&&(d10["claudePlanMode"]=c10["planMode"]||void 0),c10["serviceTier"]!==void 0){if(b10!=="codex")throw new Error("serviceTier applies to codex only");let q5=c10["serviceTier"]["trim"]();d10["codexServiceTier"]=q5&&q5["toLowerCase"]()!=="default"?q5:void 0}if(c10["contextWindow"]!==void 0){if(b10==="codex")d10["codexContextWindow"]=lIi(c10["contextWindow"]);else{if(b10==="grok")d10["grokContextWindow"]=KIi(c10["contextWindow"]);else throw new Error("contextWindow applies to codex and grok only")}}if(c10["antigravityRunMode"]!==void 0){if(b10!=="antigravity"||!Eme(c10["antigravityRunMode"]))throw new Error("Invalid Antigravity run mode");if(process["env"]["MIRASIM_AGY_PRINT"]==="1"&&c10["antigravityRunMode"]==="acp")throw new Error("MIRASIM_AGY_PRINT=1");d10["antigravityRunMode"]=c10["antigravityRunMode"]}if(c10["autoCompactPercent"]!==void 0&&(d10[_me[b10]]=xQi(c10["autoCompactPercent"])),c10["defaultSubAgent"]!==void 0&&(d10[Pme[b10]]=PQi(c10["defaultSubAgent"])),c10["outputStyle"]!==void 0){let u10=c10["outputStyle"]["trim"]();d10[Q7[b10]]=u10&&u10["toLowerCase"]()!==nQ?u10:void 0}Ns(d10),Hp(fe()),c10["model"]!==void 0&&wXe(b10,d10[f10]??""),c10["effort"]!==void 0&&g9&&w9n(b10,d10[g9]??""),b10==="claude"&&c10["accessMode"]!==void 0&&f9n(c10["accessMode"]);let h10=Hit(b10);return{"agent":b10,...h10,...h10["approvalMode"]?$8t(b10):{}}}';
+  assert.equal(compat.structuralFingerprint(setter898), '385d5fb8a0f7bb8d491bd1c5843fbeaf2de58d78ae170e28375b92601c8b9340');
+  assert.equal(
+    compat.structuralFingerprint(setter898.replace('if(c10["antigravityRunMode"]!==void 0){if(b10!=="antigravity"||!Eme(c10["antigravityRunMode"]))throw new Error("Invalid Antigravity run mode");if(process["env"]["MIRASIM_AGY_PRINT"]==="1"&&c10["antigravityRunMode"]==="acp")throw new Error("MIRASIM_AGY_PRINT=1");d10["antigravityRunMode"]=c10["antigravityRunMode"]}', '')),
+    'df2cdcf7a8d4a326f9142a9ca92bf82322dd2ab03972061cc160d3189d8ec575'
+  );
+
+  const defaults898 = 'function Hit(a10){if(!bOe["has"](a10))return null;let b10=fe(),c10=y9n(b10,a10),d10=b9n(b10,a10),f10=a10==="claude"?ubr():null;return{"model":LZc(b10,a10),"effort":d9n(b10,a10),...c10?{"thinkingDisplay":c10}:{},...d10?{"outputStyle":d10}:{},...a10==="codex"?{"serviceTier":pbr(b10)??"default"}:{},...a10==="codex"?{"contextWindow":kZ(b10)}:a10==="grok"?{"contextWindow":JOe(b10)}:{},...a10==="antigravity"?{"antigravityRunMode":xme()}:{},..._me[a10]?{"autoCompactPercent":DT(b10,a10)}:{},...Pme[a10]?{"defaultSubAgent":eNe(b10,a10)}:{},...a10==="claude"?{"accessMode":h9n(b10)}:{},...lqt(a10)?{"approvalMode":ZI(a10)}:{},...f10?{"askTool":f10["ask"],"planMode":f10["plan"]}:{}}}';
+  assert.equal(compat.structuralFingerprint(defaults898), 'd275f40d780d7ec49578864dc2758631f168b12053a3d6f841f22a91251fc0be');
+  assert.equal(
+    compat.structuralFingerprint(defaults898.replace(',...a10==="antigravity"?{"antigravityRunMode":xme()}:{}', '')),
+    'a35d82679d1534245b7634669c9e479d27f24e584cc6d5bd2bb882ea19245b7b'
+  );
+
+  const catalog898 = 'function NQi(b10,j5,k8=null){let q5=wT(b10),x10=j5["persistedAgentDefaults"](b10),z4=await j5["listModels"](b10)["catch"](()=>[]),B5=pL(b10)??Mme(b10,k8)??(x10?.["model"]||q5["model"]||(b10==="opencode"?art()??void 0:D0i(b10)??void 0)),D5=F8t(b10,B5??null,k8),F5=D5||(b10==="codex"?sbr(L8t(B5??null,k8),z4)??void 0:b10==="claude"?aKt(B5??null)??void 0:b10==="antigravity"?prt(B5??null,k8)??void 0:b10==="kimi"?GZc(B5,z4):b10==="minimax"&&B5&&!B5["startsWith"]("profile:")?tKt(B5,k8)??void 0:B5),G5=W8t(b10,k8==="cloud")?void 0:nxi(b10,EZ(F5,z4),z4),H5=U=>!z4["some"](V=>Qi(V["id"])===Qi(U)),I10=!D5&&b10==="codex"&&B5&&F5&&Qi(B5)!==Qi(F5)&&H5(B5)?B5:void 0,J5=await Promise["all"](z4["map"](async U=>[U["id"],await j5["listEffort"](b10,U["id"])["catch"](()=>[])])),K4=Object["fromEntries"](J5),L5=G5&&K4[G5]?.["length"]?K4[G5]:await j5["listEffort"](b10,G5)["catch"](()=>[]),M5=QRi(b10,z4),O2=(await $Ei(b10,z4))["filter"](U=>!M5[U]),P5=Ds(b10)?z4["filter"](U=>HI(b10,U["id"])):[],Q5=Object["fromEntries"](P5["flatMap"](U=>{let V=Js(b10,U["id"])?.["quotaFactor"];return V!==void 0?[[U["id"],V]]:[]})),R5=Object["fromEntries"](P5["flatMap"](U=>{let V=Js(b10,U["id"]),W=aQi(V?.["pricing"],V?.["quotaFactor"]);return W!==void 0?[[U["id"],W]]:[]})),S8=K8t(b10,x10)??(G5?K4[G5]?.["find"](U=>U["default"]&&!U["unavailable"])?.["id"]:void 0)??void 0,T5=D5&&G5?qZc(K4[G5],S8):S8;return{"models":QZc(z4),"effort":L5,...J5["length"]?{"effortByModel":K4}:{},...Object["keys"](M5)["length"]?{"routeByModel":M5}:{},...O2["length"]?{"ownOnlyModels":O2}:{},...Object["keys"](Q5)["length"]?{"quotaFactorByModel":Q5}:{},...Object["keys"](R5)["length"]?{"quotaRatioByModel":R5}:{},...I10?{"unlistedDefault":I10}:{},...b10==="antigravity"&&!Jb()?.["length"]?{"modelsFloor":true}:{},...Ds(b10)&&wCi()?{"rosterFloor":true}:{},...b10==="opencode"?HZc():{},"defaultModel":G5,"defaultEffort":T5,...x10?.["accessMode"]?{"accessMode":x10["accessMode"]}:{},...x10?.["approvalMode"]?$8t(b10):{},...x10?.["askTool"]!==void 0?{"askTool":x10["askTool"]}:{},...x10?.["planMode"]!==void 0?{"planMode":x10["planMode"]}:{},...x10?.["thinkingDisplay"]?{"thinkingDisplay":x10["thinkingDisplay"]}:{},...x10?.["outputStyle"]?{"outputStyle":x10["outputStyle"]}:{},...b10==="claude"?{"outputStyles":await Xzn()}:{},...b10==="codex"?{"outputStyles":[...kbr]}:{},...b10==="codex"?jZc():{},...x10?.["serviceTier"]?{"serviceTier":x10["serviceTier"]}:{},...x10?.["contextWindow"]!==void 0?{"contextWindow":x10["contextWindow"]}:{},...b10==="grok"?{"contextWindowOptions":zIi(G5)}:{},...x10?.["antigravityRunMode"]?{"antigravityRunMode":x10["antigravityRunMode"]}:{},...x10?.["autoCompactPercent"]!==void 0?{"autoCompactPercent":x10["autoCompactPercent"]}:{},...x10?.["defaultSubAgent"]!==void 0?{"defaultSubAgent":x10["defaultSubAgent"]}:{}}}';
+  assert.equal(compat.structuralFingerprint(catalog898), 'd6ec5939609cd5e5103f39767e5739db1ef707aba1c0ef80babb7a5a62bb2d9b');
+  assert.equal(
+    compat.structuralFingerprint(catalog898.replace(',...x10?.["antigravityRunMode"]?{"antigravityRunMode":x10["antigravityRunMode"]}:{}', '')),
+    '1bf05f137e5e5186a8792a047b06740964673f915e7dd55f16736189a7f6027c'
+  );
 });

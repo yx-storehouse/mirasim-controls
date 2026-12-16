@@ -12,14 +12,20 @@ const TRUSTED = {
     // 0.0.881+ adds Grok alongside Codex inside the contextWindow setter branch.
     // Removing only the grok branch yields f5e73090... verbatim.
     'c566ff3abc7ab8d8a86d3cd817f77cb133af9e8037fecfe7f8f2a4f589fcd9b4',
-    // 0.0.883–0.0.887 resolves the active model override when model is omitted
+    // 0.0.883–0.0.896 resolves the active model override when model is omitted
     // and reads profile/BYOK effort lists before native defaults. Removing only
     // those two effort-lookup clauses yields c566ff3a... verbatim.
-    'df2cdcf7a8d4a326f9142a9ca92bf82322dd2ab03972061cc160d3189d8ec575'],
+    'df2cdcf7a8d4a326f9142a9ca92bf82322dd2ab03972061cc160d3189d8ec575',
+    // 0.0.898 adds only Antigravity's independent antigravityRunMode validation
+    // and persistence branch; removing that branch yields df2cdcf7... verbatim.
+    '385d5fb8a0f7bb8d491bd1c5843fbeaf2de58d78ae170e28375b92601c8b9340'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
-    'a35d82679d1534245b7634669c9e479d27f24e584cc6d5bd2bb882ea19245b7b'],
+    'a35d82679d1534245b7634669c9e479d27f24e584cc6d5bd2bb882ea19245b7b',
+    // 0.0.898 adds only Antigravity's antigravityRunMode default spread;
+    // removing that spread yields a35d8267... verbatim.
+    'd275f40d780d7ec49578864dc2758631f168b12053a3d6f841f22a91251fc0be'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -50,6 +56,9 @@ const TRUSTED = {
     // cloud-route defaultModel suppression; removing those three clauses yields
     // cbc7eef6... verbatim.
     '1bf05f137e5e5186a8792a047b06740964673f915e7dd55f16736189a7f6027c',
+    // 0.0.898 adds only Antigravity's persisted antigravityRunMode spread;
+    // removing that spread yields 1bf05f13... verbatim.
+    'd6ec5939609cd5e5103f39767e5739db1ef707aba1c0ef80babb7a5a62bb2d9b',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [

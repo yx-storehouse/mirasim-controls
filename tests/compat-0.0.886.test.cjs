@@ -150,8 +150,8 @@ test('0.0.883–0.0.887 powertools-frontend matches session-git-right conditiona
   );
 });
 
-test('0.0.886 (ABI 278) and 0.0.887 (ABI 279) bundled-manager metadata and kit 4.8.11', t => {
-  assert.equal(KIT_VERSION, '4.8.11');
+test('0.0.886 (ABI 278) and 0.0.887 (ABI 279) bundled-manager metadata and kit 4.8.12', t => {
+  assert.equal(KIT_VERSION, '4.8.12');
   for (const [version, abi] of [['0.0.886', 278], ['0.0.887', 279]]) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `mira-${version}-bundled-`));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
