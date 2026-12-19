@@ -52,11 +52,20 @@ const TRUSTED_NATIVE_AUTH = {
     '5ce097d912732d97dba70796d09bca525420b4e8d3f35e9be775c5df686e70d3', NATIVE_TRAFFIC_BYOK, NATIVE_LARGE_CONTEXT_BYOK, NATIVE_LARGE_CONTEXT_THINKING_BYOK],
   credentials: ['269811bd1ccfc6ed7d9187ac62b94555f93d71b51247be6aac3b5726773176f0'],
   auth: ['1ae60d8f22d8204108bb80cf76c74481ea93b2c348507b30f487dafbae176d6e'],
-  sealed: ['9606fa937f692bb3f509df37f58963b5118436943234a73fa4d98bf686f1899f'],
-  direct: ['8fd0652ed069280fa4fa44b7c9496a7832f9a812468835fb31625af9a052fbe2'],
-  register: ['8e7bb7dafad7ba1ae3f63e8b7a287b843785fe26e35a9f4c7b49e7271e8f7315'],
+  sealed: ['9606fa937f692bb3f509df37f58963b5118436943234a73fa4d98bf686f1899f',
+    // 0.0.907 adds optional codexTools parameter passed to direct/bridgeToken.
+    '14227c91cb19b2eb7503bb0397f727ff31c9d629a1c9a5894b1eeba23d54548e'],
+  direct: ['8fd0652ed069280fa4fa44b7c9496a7832f9a812468835fb31625af9a052fbe2',
+    // 0.0.907 forwards optional codexTools arg to register.
+    '5a1300cb8ce60902c8925875eafdca3e70f70efab93594f4562a74f297aea59c'],
+  register: ['8e7bb7dafad7ba1ae3f63e8b7a287b843785fe26e35a9f4c7b49e7271e8f7315',
+    // 0.0.907 stores optional codex tools metadata alongside upstream/apiKey.
+    '540bb12d3940dbcad935f803722088f0b6485d4bfc7dfb524cc3b2f5c9a43731'],
   server: ['ff3fb5a04c5c9e77d10380e98e6ebdaa7a8df9853fdef1c7a6f23fb0ebcd9580'],
-  proxy: ['6858e6fcf09c46b8e849cce027b27e1f7afd1d05bf0189c5eb6aee1118e7376e'],
+  proxy: ['6858e6fcf09c46b8e849cce027b27e1f7afd1d05bf0189c5eb6aee1118e7376e',
+    // 0.0.907 delegates /k/:token/:rest forwarding to the extracted helper.
+    '1f313074f915ab8b71e805179ac005f8693d0b10e704d56662aaeb037e7fc90c'],
+  proxyForward: ['4890c76e9064854a7a3d6380ab31cdbc1f3964523125d4a8e19954dd668e1067'],
   headers: ['c08bb7dc6c6b995d3ab69b3842f6542f78ed05fd177fe7264d2d94f5e78d1800'],
   drop: ['40b4a3a3f614e0962ad769492b5a19811032a4d608d3be7e141c39611cd254b2'],
 };
@@ -117,20 +126,31 @@ function detectClaudeNativeApiAuth(source) {
   const native = only(byok.body, regex(String.raw`let (?<base>@ID)=(?<baseURL>@ID)\(${p}\),(?<env>@ID)=\{"ANTHROPIC_BASE_URL":await ${c}\["direct"\]\(\k<base>\),\.\.\.(?<credentials>@ID)\(${c}\["value"\],(?<auth>@ID)\(${p}\)\)`), 'Native Claude BYOK credentials');
   const item = name => ({ name, body: extractFunction(source, name) });
   const credentials = item(native.groups.credentials), auth = item(native.groups.auth);
-  const sealedHead = only(source, regex(String.raw`function (?<name>@ID)\((?<key>@ID)\)\{return\{"value":(?<value>@ID),"plain":false,"direct":(?<url>@ID)=>(?<direct>@ID)\(\k<url>,\k<key>\),"bridgeToken":(?<bridgeURL>@ID)=>(?<bridge>@ID)\(\k<bridgeURL>,\k<key>\)\}\}`), 'Sealed BYOK credential factory');
+  const sealedHead = only(source, regex(String.raw`function (?<name>@ID)\((?<key>@ID)(?:,(?<tools>@ID))?\)\{return\{(?:"codexTools":\k<tools>&&\{"images":\k<tools>\["images"\],"magpie":\k<tools>\["magpie"\],"alphaSearch":\k<tools>\["alphaSearch"\]\},)?"value":(?<value>@ID),"plain":false,"direct":(?<url>@ID)=>(?<direct>@ID)\(\k<url>,\k<key>(?:,\k<tools>)?\),"bridgeToken":(?<bridgeURL>@ID)=>(?<bridge>@ID)\(\k<bridgeURL>,\k<key>(?:,\k<tools>)?\)\}\}`), 'Sealed BYOK credential factory');
   const sealed = { ...sealedHead.groups, body: sealedHead[0] }, direct = item(sealed.direct);
   const directCalls = only(direct.body, regex(String.raw`await (?<server>@ID)\(\)\+(?<prefix>@ID)\(\)\+"/k/"\+(?<register>@ID)\(`), 'Sealed native proxy route');
   const register = item(directCalls.groups.register), server = item(directCalls.groups.server);
   const proxyCall = only(server.body, regex(String.raw`\["createServer"\]\(\((?<request>@ID),(?<response>@ID)\)=>\{(?<proxy>@ID)\(\k<request>,\k<response>\)`), 'Sealed native proxy handler');
   const proxy = item(proxyCall.groups.proxy);
-  const headersCall = only(proxy.body, regex(String.raw`"headers":(?<headers>@ID)\(@ID\["headers"\],@ID\["apiKey"\]\)`), 'Sealed proxy credential replacement');
-  const headers = item(headersCall.groups.headers);
+  const directHeaders = [...proxy.body.matchAll(regex(String.raw`"headers":(?<headers>@ID)\(@ID\["headers"\],@ID\["apiKey"\]\)`))];
+  let proxyForward = null;
+  let headers;
+  if (directHeaders.length === 1) {
+    headers = item(directHeaders[0].groups.headers);
+  } else {
+    const forwardCall = only(proxy.body, regex(String.raw`await (?<forward>@ID)\(@ID,@ID,@ID,@ID\[2\]\?\?"",@ID\["searchParams"\]\)`), 'Sealed proxy forwarding helper');
+    proxyForward = item(forwardCall.groups.forward);
+    const forwardedHeaders = only(proxyForward.body, regex(String.raw`(?<headers>@ID)\(@ID\["headers"\],@ID\["apiKey"\]\)`), 'Sealed proxy credential replacement');
+    headers = item(forwardedHeaders.groups.headers);
+  }
   const dropName = only(headers.body, regex(String.raw`\|\|(?<name>@ID)\["has"\]\(`), 'Sealed proxy discarded headers').groups.name;
   const drop = { name: dropName, body: only(source, new RegExp(`${escape(dropName)}=new Set\\(\\[[^\\]]*\\]\\)`, 'g'), 'Sealed proxy discarded-header set')[0] };
-  const metadata = { byok, native: native.groups, credentials, auth, sealed, direct, register, server, proxy, headers, drop };
+  const metadata = { byok, native: native.groups, credentials, auth, sealed, direct, register, server, proxy, ...(proxyForward ? { proxyForward } : {}), headers, drop };
   const evidence = [];
   for (const [family, expected] of Object.entries(TRUSTED_NATIVE_AUTH)) {
-    const entry = metadata[family], fingerprint = structuralFingerprint(entry.normalized || entry.body);
+    const entry = metadata[family];
+    if (!entry && family === 'proxyForward') continue;
+    const fingerprint = structuralFingerprint(entry.normalized || entry.body);
     evidence.push({ family: `native-auth-${family}`, function: entry.name, fingerprint });
     if (!expected.includes(fingerprint)) fail('claude-controls-unverified-structure', `Native Claude API authentication (${family}, ${entry.name}) logic changed; manual adaptation is required`, {
       family: `native-auth-${family}`, responsibility: 'Native Claude BYOK authentication and sealed proxy contract',

@@ -18,14 +18,18 @@ const TRUSTED = {
     'df2cdcf7a8d4a326f9142a9ca92bf82322dd2ab03972061cc160d3189d8ec575',
     // 0.0.898 adds only Antigravity's independent antigravityRunMode validation
     // and persistence branch; removing that branch yields df2cdcf7... verbatim.
-    '385d5fb8a0f7bb8d491bd1c5843fbeaf2de58d78ae170e28375b92601c8b9340'],
+    '385d5fb8a0f7bb8d491bd1c5843fbeaf2de58d78ae170e28375b92601c8b9340',
+    // 0.0.907 adds Codex's memories boolean knob and optional effort prefix list.
+    '6357debb8058af528255bb95d609a05009dec2214c589509969b69c34a322093'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
     'a35d82679d1534245b7634669c9e479d27f24e584cc6d5bd2bb882ea19245b7b',
     // 0.0.898 adds only Antigravity's antigravityRunMode default spread;
     // removing that spread yields a35d8267... verbatim.
-    'd275f40d780d7ec49578864dc2758631f168b12053a3d6f841f22a91251fc0be'],
+    'd275f40d780d7ec49578864dc2758631f168b12053a3d6f841f22a91251fc0be',
+    // 0.0.907 adds only Codex's persisted memories boolean spread.
+    'ad8b0e47840dcac15d207351e5bf165a18c1be5faf90a379cba52ebc650bdd53'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -59,6 +63,9 @@ const TRUSTED = {
     // 0.0.898 adds only Antigravity's persisted antigravityRunMode spread;
     // removing that spread yields 1bf05f13... verbatim.
     'd6ec5939609cd5e5103f39767e5739db1ef707aba1c0ef80babb7a5a62bb2d9b',
+    // 0.0.907 loads listModels before persistedAgentDefaults, filters by route,
+    // reads sourceOptions effort, and spreads modelsLoading and Codex memories.
+    'ad0c3fcc0490eaf01f7b57ae62eb54252a85466319351e43b58ca1aa5a61e89a',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [
@@ -135,7 +142,7 @@ function detectUltracodeBackend(source) {
   const defaults = { ...defaultsHead.groups };
   defaults.body = extractFunction(source, defaults.name);
   const defaultsAccess = only(defaults.body, regex(String.raw`\.\.\.${escape(defaults.agent)}==="claude"\?\{"accessMode":(?<access>@ID)\(${escape(defaults.value)}\)\}:\{\}`), 'Claude persisted settings');
-  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)(?:,@ID=null)?\)\{let @ID=@ID\(\k<agent>\),(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
+  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)(?:,@ID=null)?\)\{let [^;]{0,240}(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
   const catalog = { ...catalogHead.groups };
   catalog.body = extractFunction(source, catalog.name);
   const catalogAccess = only(catalog.body, regex(String.raw`\.\.\.${escape(catalog.agent)}==="claude"\?\{"outputStyles":await @ID\(\)\}:\{\}`), 'Claude catalog controls');

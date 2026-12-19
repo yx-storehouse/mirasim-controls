@@ -131,8 +131,8 @@ test('0.0.896 Antigravity hostSubagentReaders and shared FOs status mapper finge
   assert.equal(runRow.running, true, 'RUNNING session must stay running');
 });
 
-test('0.0.896 (ABI 286) and 0.0.898 (ABI 286) bundled-manager metadata, fuse check, and kit 4.8.12', t => {
-  assert.equal(KIT_VERSION, '4.8.12');
+test('0.0.896 (ABI 286) and 0.0.898 (ABI 286) bundled-manager metadata, fuse check, and kit 4.8.13', t => {
+  assert.equal(KIT_VERSION, '4.8.13');
   for (const version of ['0.0.896', '0.0.898']) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `mira-${version}-bundled-`));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

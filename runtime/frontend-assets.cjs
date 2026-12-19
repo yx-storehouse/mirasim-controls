@@ -65,6 +65,8 @@ const TRUSTED = {
     '1ec9a1fff1a5489959cf2ec042ec5eda632c6d846b280208d66e686117a704e3',
     // 863/864 additionally preserves CodeBuddy's modelsUnread flag.
     'f90e490283d20002b9232b343e1f469f5d50dfaf67a5e0fc4379e4b3f6735e36',
+    // 907 additionally preserves modelsLoading in deduplicated catalogs.
+    '214f4092c8c5030df7f830e85a0e9b0af9ea9733ed88b7a8a985b27b57ac90ba',
   ],
 };
 const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:', 'mirasim-powertools:'];
@@ -222,8 +224,29 @@ function detectFrontendAssets(assets) {
     ? String.raw`${escape(parent.sheet)}=(?<hook>@ID)\(\)==="sheet"`
     : String.raw`(?<layout>@ID)=(?<hook>@ID)\(\),${escape(parent.sheet)}=\k<layout>==="sheet"`), 'Split layout guard');
   const desktop = only(input, regex(String.raw`${escape(ui.jsx)}\.jsx\((?<effortControl>@ID),\{current:${escape(parent.effort)},options:${escape(parent.efforts)},onSelect:${escape(parent.onEffort)},label:(?<translate>@ID)\("hub.selectEffort"\),(?:t:\k<translate>|t)(?:,speed:@ID)?\}\)`), 'Split desktop effort');
-  const effortBody = trusted(input, desktop.groups.effortControl, 'effort', inputPath, evidence);
-  if (!effortBody.includes(`${layout.groups.hook}()==="sheet"`)) fail('split-structure-mismatch', 'Desktop and compact layouts do not share their guard');
+  let effortBody;
+  if (new RegExp(`(?<![$\\w])function ${escape(desktop.groups.effortControl)}\\(`).test(input)) {
+    effortBody = trusted(input, desktop.groups.effortControl, 'effort', inputPath, evidence);
+    if (!effortBody.includes(`${layout.groups.hook}()==="sheet"`)) fail('split-structure-mismatch', 'Desktop and compact layouts do not share their guard');
+  } else {
+    const effortImports = imports(input).flatMap(item => {
+      const targetPath = resolveImport(inputPath, item.source);
+      return targetPath && assets.has(targetPath)
+        ? item.bindings.filter(b => b.local === desktop.groups.effortControl).map(b => ({ targetPath, imported: b.imported }))
+        : [];
+    });
+    if (effortImports.length !== 1) fail('split-link-mismatch', `Expected one imported owner for effort control ${desktop.groups.effortControl}`);
+    const effortOwnerPath = effortImports[0].targetPath;
+    const effortOwnerSource = assets.get(effortOwnerPath);
+    const effortExports = exportedBindings(effortOwnerSource).filter(item => item.exported === effortImports[0].imported);
+    if (effortExports.length !== 1) fail('split-link-mismatch', `Expected one exported effort binding for ${effortImports[0].imported}`);
+    const effortLocal = effortExports[0].local;
+    evidence.push({ family: 'module-link', ownerPath: effortOwnerPath, ownerLocal: effortLocal, exported: effortExports[0].exported, inputPath, inputLocal: desktop.groups.effortControl });
+    effortBody = trusted(effortOwnerSource, effortLocal, 'effort', effortOwnerPath, evidence);
+    const effortSheet = only(effortBody, regex(String.raw`(?<hook>@ID)\(\)==="sheet"`), 'Shared effort layout guard');
+    const linkedHook = linkedBinding(input, inputPath, effortOwnerSource, effortOwnerPath, effortSheet.groups.hook, evidence);
+    if (linkedHook !== layout.groups.hook) fail('split-structure-mismatch', 'Desktop and compact layouts do not share their guard');
+  }
   const composer = only(input, regex(String.raw`${escape(ui.react)}\.memo\(function\(\{t(?::${escape(desktop.groups.translate)})?,active:@ID,draftKey:@ID,placeholder:@ID,busy:@ID,backgroundBusy:@ID,stopping:@ID,sending:@ID,agents:${escape(parent.agents)},agent:${escape(parent.agent)},onAgent:@ID,onRefreshModels:@ID,models:@ID,model:@ID,onModel:@ID,efforts:${escape(parent.efforts)},effort:${escape(parent.effort)},onEffort:${escape(parent.onEffort)},`), 'Split input composer');
   const argsStart = input.indexOf('function(', composer.index) + 'function'.length;
   const argsEnd = balancedEnd(input, argsStart, '(', ')');

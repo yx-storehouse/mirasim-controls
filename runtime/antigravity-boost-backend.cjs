@@ -37,6 +37,8 @@ const TRUSTED = Object.freeze({
     'f8c43af22ba54d40d4bd9578800e319959a68955d7989253a4bff30c4492c2ba',
     // 0.0.854+
     'e97899b9802031ade7d6dafd26744370c1e28c9416e4e32e0b4e281474d98404',
+    // 0.0.907 extracts the failure-message regex check into a dedicated helper call
+    'f066ab598492f430fbf535a42d5a2c220888b173820f42097d18bf2bc738c797',
   ],
   agyActivityProbe: ['5a41384354537fc119d2258461d7f1d6ced98afafb575fbcecc8e7307c42f6fa'],
   agySubagentFold: ['3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591'],
@@ -629,7 +631,7 @@ function detectAntigravityBoostBackend(source) {
 
   const pniInitMatch = only(
     source,
-    regex(String.raw`,(?<pniInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?(?:@ID=@ID\(require\("node:fs"\),1\),)?@ID=@ID\(require\("node:path"\),1\),(?:@ID\(\),)?${escape(omtInitMatch.groups.omtInit)}\(\),@ID\(\),${escape(omtInitMatch.groups.meeInit)}\(\)`),
+    regex(String.raw`,(?<pniInit>@ID)=@ID\(\(\)=>\{(?:"use strict";)?(?:@ID=@ID\(require\("node:fs"\),1\),)?@ID=@ID\(require\("node:path"\),1\),(?:@ID\(\),){0,4}${escape(omtInitMatch.groups.omtInit)}\(\),(?:@ID\(\),){0,4}${escape(omtInitMatch.groups.meeInit)}\(\)`),
     'Antigravity history module initializer'
   );
   const pniInitBody = extractBlockAt(source, pniInitMatch.index);
