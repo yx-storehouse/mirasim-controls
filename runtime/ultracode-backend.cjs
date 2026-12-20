@@ -66,6 +66,9 @@ const TRUSTED = {
     // 0.0.907 loads listModels before persistedAgentDefaults, filters by route,
     // reads sourceOptions effort, and spreads modelsLoading and Codex memories.
     'ad0c3fcc0490eaf01f7b57ae62eb54252a85466319351e43b58ca1aa5a61e89a',
+    // 0.0.911 adds only Antigravity's modelDiscoveryError spread; removing that
+    // spread yields the 0.0.907 catalog fingerprint above verbatim.
+    'fea16444997f1efb7c2ef7c0b78d88fdc7c01057b69634da00107b3769054732',
   ],
   plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
   fingerprint: [
