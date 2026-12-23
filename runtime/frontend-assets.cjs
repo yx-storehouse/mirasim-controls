@@ -69,6 +69,8 @@ const TRUSTED = {
     '214f4092c8c5030df7f830e85a0e9b0af9ea9733ed88b7a8a985b27b57ac90ba',
     // 911 additionally preserves modelDiscoveryError in deduplicated catalogs.
     '49e0ea8528db944cfdb2c6523f98c0efe6a315bdb40dc3cb5663d83fd3a69c47',
+    // 919 additionally preserves modelsRead and antigravityOrchestrator fields.
+    '862d35c753b247b405c5192ee454d55b1ce901cd8e785d835bbf2053ca2d2dfe',
   ],
 };
 const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:', 'mirasim-powertools:'];

@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "version": "4.8.14",
+  "version": "4.8.15",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
-      "sha256": "d2e9c092986d44d3efc7fd036210e77bdb33b38513f1c65dca457ce3a3ef6629"
+      "sha256": "a927fccbd70c409e912e0480ff04912b32ebc22548c4e60d612b08aee6d359fc"
     },
     {
       "path": "runtime/asar.cjs",
@@ -12,15 +12,15 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "2c45f9d4f922dd6ee28dafcb33d5d45f7aca18df210605270299745dd2131884"
+      "sha256": "4e6a5069f7ea569ba25f6584afcf854971bf4fc37988bb0a31d958dc62e680a6"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "e0ba0c55f59ea566db1641ff1b648bbf1e06dbcd45ab5f94561c81c96a934f73"
+      "sha256": "2bda67f80f34bc70afb685de3445138985edc5ac181cc096ecda55e80b78dfdf"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
-      "sha256": "0eaa4fe6b691e8a545c5a4239403b89c6a7e4c8fb9c35b120241bb70199495b2"
+      "sha256": "1de2cd1651f8529c1155de34157ae762e4caa53d435cf2f224ad25f10c01470e"
     },
     {
       "path": "runtime/claude-controls-frontend.cjs",
@@ -44,7 +44,7 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "7adbd017c4b5ae355a09ecedf423d46abf39e4fb475915fc447628927fa0e1ba"
+      "sha256": "582cbd94d162da6580e6a248eff268edbf3c28996eb155865419837a29272e63"
     },
     {
       "path": "runtime/main.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "ebe687871b9802c9d3e90741a07a9a8beea85275a9f26f8d3a81a1f5892c0d91"
+      "sha256": "1120a00295353fc6bee96792915a04ac002917a0c7d1f421aeec622f1cfa5d82"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -76,7 +76,7 @@
     },
     {
       "path": "runtime/ultracode-backend.cjs",
-      "sha256": "1ac9dff2ce22b7d0f761fb63d6a6faa2c26436485506724ca66f23c7c327d950"
+      "sha256": "76b4158e20d82544950a711c91bb355e8ca4e305d53c6e459523f51e9ed38eaf"
     },
     {
       "path": "runtime/ultracode-frontend.cjs",

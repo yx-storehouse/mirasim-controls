@@ -20,7 +20,10 @@ const TRUSTED = {
     // and persistence branch; removing that branch yields df2cdcf7... verbatim.
     '385d5fb8a0f7bb8d491bd1c5843fbeaf2de58d78ae170e28375b92601c8b9340',
     // 0.0.907 adds Codex's memories boolean knob and optional effort prefix list.
-    '6357debb8058af528255bb95d609a05009dec2214c589509969b69c34a322093'],
+    '6357debb8058af528255bb95d609a05009dec2214c589509969b69c34a322093',
+    // 0.0.919 adds Codex platformLargeWindow and Antigravity antigravityOrchestrator;
+    // removing those two branches yields 6357debb... verbatim.
+    'aadddeeb72990ed7edd592b46109761eda472e50d0a860ecbbc18d5806dbfb2a'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
@@ -29,7 +32,9 @@ const TRUSTED = {
     // removing that spread yields a35d8267... verbatim.
     'd275f40d780d7ec49578864dc2758631f168b12053a3d6f841f22a91251fc0be',
     // 0.0.907 adds only Codex's persisted memories boolean spread.
-    'ad8b0e47840dcac15d207351e5bf165a18c1be5faf90a379cba52ebc650bdd53'],
+    'ad8b0e47840dcac15d207351e5bf165a18c1be5faf90a379cba52ebc650bdd53',
+    // 0.0.919 adds Codex platformLargeWindow and Antigravity antigravityOrchestrator.
+    '9158c96cc83d808ae9081322c49f421f93ac3607bd3644320ff61a8a5a0e9522'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -69,8 +74,15 @@ const TRUSTED = {
     // 0.0.911 adds only Antigravity's modelDiscoveryError spread; removing that
     // spread yields the 0.0.907 catalog fingerprint above verbatim.
     'fea16444997f1efb7c2ef7c0b78d88fdc7c01057b69634da00107b3769054732',
+    // 0.0.919 accepts optional route hint param and exposes modelsRead,
+    // Codex platformLargeWindow, and Antigravity antigravityOrchestrator.
+    'a8da43fdc00ea810527e7651efec893974d1fcab0d78c1034fd429758f623db5',
   ],
-  plugin: ['4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227'],
+  plugin: [
+    '4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227',
+    // 0.0.919 replaces async CLAUDE_WORKFLOW=1 with sync --settings {"ultracode":true}.
+    '4319b47f4b5586ae60d8c5bb498ffadd2a3543783c99b11262996796a5da9b85',
+  ],
   fingerprint: [
     '989148ceac68c71eed725ff959e26012269f725c3d898580c25b88df0d1e5411',
     // 0.0.785 also includes non-empty runAs.wrap in the executable identity.
@@ -145,15 +157,18 @@ function detectUltracodeBackend(source) {
   const defaults = { ...defaultsHead.groups };
   defaults.body = extractFunction(source, defaults.name);
   const defaultsAccess = only(defaults.body, regex(String.raw`\.\.\.${escape(defaults.agent)}==="claude"\?\{"accessMode":(?<access>@ID)\(${escape(defaults.value)}\)\}:\{\}`), 'Claude persisted settings');
-  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)(?:,@ID=null)?\)\{let [^;]{0,240}(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
+  const catalogHead = only(source, regex(String.raw`function (?<name>@ID)\((?<agent>@ID),(?<deps>@ID)(?:,@ID=null(?:,@ID)?)?\)\{let [^;]{0,240}(?<persisted>@ID)=\k<deps>\["persistedAgentDefaults"\]\(\k<agent>\),`), 'Model catalog reader');
   const catalog = { ...catalogHead.groups };
   catalog.body = extractFunction(source, catalog.name);
   const catalogAccess = only(catalog.body, regex(String.raw`\.\.\.${escape(catalog.agent)}==="claude"\?\{"outputStyles":await @ID\(\)\}:\{\}`), 'Claude catalog controls');
   const router = only(source, regex(String.raw`case"setAgentDefaults":\{let @ID=this\["host"\]\["setAgentDefaults"\]\((?<frame>@ID)\["agent"\],\{[^{}]{50,2400}?\}\);`), 'Native settings protocol forwarding');
   const routerAnchor = `"serviceTier":${router.groups.frame}["serviceTier"],`;
   only(router[0], new RegExp(escape(routerAnchor), 'g'), 'Settings service tier forwarding');
-  const pluginHead = only(source, regex(String.raw`function (?<name>@ID)\((?<enabled>@ID)\)\{return\{"id":"mirasim-claude-workflow","contributeSpawn":async\(\{agent:(?<agent>@ID),mode:(?<mode>@ID),effort:(?<effort>@ID)\}\)=>\k<agent>!=="claude"\|\|\k<mode>!=="run"\?null:await \k<enabled>\(\k<effort>\?\?null\)\?\{"env":\{"CLAUDE_WORKFLOW":"1"\}\}:null\}\}`), 'Claude Workflow spawn plugin');
-  const plugin = { ...pluginHead.groups, body: pluginHead[0] };
+  const asyncPlugin = [...source.matchAll(regex(String.raw`function (?<name>@ID)\((?<enabled>@ID)\)\{return\{"id":"mirasim-claude-workflow","contributeSpawn":async\(\{agent:(?<agent>@ID),mode:(?<mode>@ID),effort:(?<effort>@ID)\}\)=>\k<agent>!=="claude"\|\|\k<mode>!=="run"\?null:await \k<enabled>\(\k<effort>\?\?null\)\?\{"env":\{"CLAUDE_WORKFLOW":"1"\}\}:null\}\}`))];
+  const syncPlugin = [...source.matchAll(regex(String.raw`function (?<name>@ID)\(\)\{return\{"id":"mirasim-claude-workflow","contributeSpawn":\(\{agent:(?<agent>@ID),mode:(?<mode>@ID),effort:(?<effort>@ID)\}\)=>\k<agent>!=="claude"\|\|\k<mode>!=="run"\|\|!(?<syncCheck>@ID)\(\k<effort>\)\["workflow"\]\?null:\{"extraArgs":\["--settings",JSON\["stringify"\]\(\{"ultracode":true\}\)\]\}\}\}`))];
+  if (asyncPlugin.length + syncPlugin.length !== 1) fail('ultracode-structure-mismatch', `Claude Workflow spawn plugin: expected one match, found ${asyncPlugin.length + syncPlugin.length}`);
+  const pluginHead = asyncPlugin[0] || syncPlugin[0];
+  const plugin = { ...pluginHead.groups, modeKind: syncPlugin.length ? 'sync-settings' : 'async-env', body: pluginHead[0] };
   const fingerprintHead = only(source, regex(String.raw`function (?<name>@ID)\((?<executable>@ID),(?<input>@ID)\)\{let @ID=\k<input>\["runAs"\]&&\k<input>\["runAs"\]\["refuse"\]===void 0\?\k<input>\["runAs"\]:null(?:,(?<volatileValue>@ID)=(?<volatileFactory>@ID)\(\k<input>\["launchVolatile"\]\))?;return JSON\["stringify"\]\(`), 'Claude runner fingerprint');
   const fingerprint = { ...fingerprintHead.groups };
   fingerprint.body = extractFunction(source, fingerprint.name);
@@ -207,7 +222,9 @@ function patchUltracodeBackend(source) {
   const catalog = replaceOnce(m.catalog.body, m.catalogAnchor, m.catalogAnchor.replace('"outputStyles":', `"ultracodeEnabled":${m.catalog.persisted}?.["ultracodeEnabled"]===true,"outputStyles":`), 'Expose Ultracode in Claude catalog');
   const router = replaceOnce(m.routerBody, m.routerAnchor, m.routerAnchor + `"ultracodeEnabled":${m.routerFrame}["ultracodeEnabled"],`, 'Forward independent Ultracode setting');
   const p = m.plugin;
-  const plugin = `function ${p.name}(${p.enabled}){return{"id":"mirasim-claude-workflow","contributeSpawn":async({agent:${p.agent},mode:${p.mode},effort:${p.effort}})=>{if(${p.agent}!=="claude"||${p.mode}!=="run")return null;const mirasimLegacyWorkflow=await ${p.enabled}(${p.effort}??null);if(${m.config.read}()["claudeUltracodeEnabled"]!==true)return mirasimLegacyWorkflow?{"env":{"CLAUDE_WORKFLOW":"1"}}:null;let mirasimSelectedEffort=typeof ${p.effort}==="string"?${p.effort}.trim().toLowerCase():"";if(mirasimSelectedEffort==="ultra")mirasimSelectedEffort="max";const mirasimUltracodeEnv={"CLAUDE_WORKFLOW":"1"};if(["low","medium","high","xhigh","max"].includes(mirasimSelectedEffort))mirasimUltracodeEnv["CLAUDE_CODE_EFFORT_LEVEL"]=mirasimSelectedEffort;return{"extraArgs":["--effort","ultracode"],"env":mirasimUltracodeEnv}}}}`;
+  const plugin = p.syncCheck
+    ? `function ${p.name}(){return{"id":"mirasim-claude-workflow","contributeSpawn":({agent:${p.agent},mode:${p.mode},effort:${p.effort}})=>{if(${p.agent}!=="claude"||${p.mode}!=="run")return null;const mirasimLegacyWorkflow=${p.syncCheck}(${p.effort})["workflow"];if(${m.config.read}()["claudeUltracodeEnabled"]!==true)return mirasimLegacyWorkflow?{"extraArgs":["--settings",JSON["stringify"]({"ultracode":true})]}:null;let mirasimSelectedEffort=typeof ${p.effort}==="string"?${p.effort}.trim().toLowerCase():"";if(mirasimSelectedEffort==="ultra")mirasimSelectedEffort="max";const mirasimUltracodeEnv={};if(["low","medium","high","xhigh","max"].includes(mirasimSelectedEffort))mirasimUltracodeEnv["CLAUDE_CODE_EFFORT_LEVEL"]=mirasimSelectedEffort;return{"extraArgs":["--effort","ultracode","--settings",JSON["stringify"]({"ultracode":true})],...(Object.keys(mirasimUltracodeEnv).length?{"env":mirasimUltracodeEnv}:{})}}}}`
+    : `function ${p.name}(${p.enabled}){return{"id":"mirasim-claude-workflow","contributeSpawn":async({agent:${p.agent},mode:${p.mode},effort:${p.effort}})=>{if(${p.agent}!=="claude"||${p.mode}!=="run")return null;const mirasimLegacyWorkflow=await ${p.enabled}(${p.effort}??null);if(${m.config.read}()["claudeUltracodeEnabled"]!==true)return mirasimLegacyWorkflow?{"env":{"CLAUDE_WORKFLOW":"1"}}:null;let mirasimSelectedEffort=typeof ${p.effort}==="string"?${p.effort}.trim().toLowerCase():"";if(mirasimSelectedEffort==="ultra")mirasimSelectedEffort="max";const mirasimUltracodeEnv={"CLAUDE_WORKFLOW":"1"};if(["low","medium","high","xhigh","max"].includes(mirasimSelectedEffort))mirasimUltracodeEnv["CLAUDE_CODE_EFFORT_LEVEL"]=mirasimSelectedEffort;return{"extraArgs":["--effort","ultracode"],"env":mirasimUltracodeEnv}}}}`;
   const edits = [
     [m.setter.body, setter, 'Persist and validate independent Claude Ultracode boolean'],
     [m.defaults.body, defaults, 'Expose Ultracode state in settings acknowledgment'],
