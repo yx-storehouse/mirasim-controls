@@ -62,10 +62,18 @@ const TRUSTED = Object.freeze({
     '7e54ad9348db18137bb0ee9c5e0d473ec9a8a30b5c346f5654db6a76b7c3a10f',
     // 0.0.881+ delegates to shared SQLite file cache helper
     '4536ad689c5cc3f79f69852078f85f3bb173bc3983e919b8830a880c29829907',
+    // 0.0.931/0.0.933 delegates to async-refreshing shared SQLite cache helper
+    '9034bbca04acc9cfb32b17c82a864f79efb90bacb8242195e03aeb48bb7309ba',
   ],
   agySharedDbCache: [
     // 0.0.881+ shared signature-keyed SQLite cache (S5)
     '00b3aff342c458a3f50116fddbf8e7f949e9832b6af25047595283293cfc4a15',
+    // 0.0.931/0.0.933 async-refresh wrapper (c9s) over sync cache helper (one)
+    'e815660b2ca7f6eb42be5a4229d9276eb77d1f985e33d79a1348e275ecdee81b',
+  ],
+  agySyncDbCache: [
+    // 0.0.931/0.0.933 underlying sync signature-keyed SQLite cache (one)
+    '14f9ac9f99dd8c587abe2ff345fbc94eac2ea4257c21a716be35b2d0e4062b51',
   ],
   agyListNativeSessions: [
     '2466f3f868e1f7de29efc31d7515f7270f67640c370e8152d5d8d5d097ee1d9b',
@@ -95,6 +103,7 @@ const RESPONSIBILITIES = Object.freeze({
   agyTailStatus: 'Antigravity transcript tail running-state classifier',
   agyNativeDbCache: 'Antigravity conversation summaries SQLite WAL cache',
   agySharedDbCache: 'Shared SQLite signature-keyed cache helper',
+  agySyncDbCache: 'Shared synchronous SQLite signature-keyed cache helper',
   agyListNativeSessions: 'Antigravity external Desktop/CLI session status mapper',
   agyByokGateway: 'Antigravity BYOK gateway spawn contributor',
 });
@@ -319,16 +328,22 @@ function detectAgyNativeStatusWatch(source, evidence) {
       regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{let (?<dbVar>@ID)=(?<pathMod>@ID)\["default"\]\["join"\]\((?<rootFn>@ID)\(\k<storeArg>,\k<homeArg>\),"conversation_summaries\.db"\);return (?<cacheFn>@ID)\("antigravity-catalog",\k<dbVar>,(?<rowArg>@ID)=>(?<readerFn>@ID)\(\k<rowArg>,\k<storeArg>\),\{"keepLastGood":true\}\)\}`)
     ),
   ];
+  const sharedAsyncDbCacheMatches = [
+    ...source.matchAll(
+      regex(String.raw`function (?<name>@ID)\((?<homeArg>@ID),(?<storeArg>@ID)="cli"\)\{return (?<cacheFn>@ID)\("antigravity-catalog",(?<dbPathFn>@ID)\(\k<storeArg>,\k<homeArg>\),(?<specMap>@ID)\[\k<storeArg>\]\)\}`)
+    ),
+  ];
   let agyNativeDbCache;
   let agySharedDbCache = null;
-  if (inlineDbCacheMatches.length === 1 && sharedDbCacheMatches.length === 0) {
+  let agySyncDbCache = null;
+  if (inlineDbCacheMatches.length === 1 && sharedDbCacheMatches.length === 0 && sharedAsyncDbCacheMatches.length === 0) {
     const dbCacheMatch = inlineDbCacheMatches[0];
     agyNativeDbCache = {
       mode: 'inline',
       ...dbCacheMatch.groups,
       body: extractBlockAt(source, dbCacheMatch.index),
     };
-  } else if (sharedDbCacheMatches.length === 1 && inlineDbCacheMatches.length === 0) {
+  } else if (sharedDbCacheMatches.length === 1 && inlineDbCacheMatches.length === 0 && sharedAsyncDbCacheMatches.length === 0) {
     const dbCacheMatch = sharedDbCacheMatches[0];
     const cacheFn = dbCacheMatch.groups.cacheFn;
     const sharedMatch = only(
@@ -349,10 +364,45 @@ function detectAgyNativeStatusWatch(source, evidence) {
       mapVar: sharedMatch.groups.mapVar,
       body: extractBlockAt(source, dbCacheMatch.index),
     };
+  } else if (sharedAsyncDbCacheMatches.length === 1 && inlineDbCacheMatches.length === 0 && sharedDbCacheMatches.length === 0) {
+    const dbCacheMatch = sharedAsyncDbCacheMatches[0];
+    const cacheFn = dbCacheMatch.groups.cacheFn;
+    const sharedMatch = only(
+      source,
+      regex(String.raw`function ${escape(cacheFn)}\((?<nsArg>@ID),(?<pathArg>@ID),(?<specArg>@ID)\)\{let (?<hitVar>@ID)=(?<mapVar>@ID)\["get"\]\(\k<nsArg>\+"\\0"\+\k<pathArg>\);if\(\k<hitVar>&&!@ID\(\)&&!@ID\(\)\)\{let (?<sigVar>@ID)=(?<sigFn>@ID)\(\k<pathArg>\);if\(\k<sigVar>===\k<hitVar>\["signature"\]\)return \k<hitVar>\["value"\];if\(!\k<sigVar>\["startsWith"\]\("-\|"\)\)return @ID\(\k<nsArg>,\k<pathArg>,\k<specArg>\),\k<hitVar>\["value"\]\}return (?<syncFn>@ID)\(\k<nsArg>,\k<pathArg>,(?<dbArg>@ID)=>\k<specArg>\["build"\]\((?<rowsFn>@ID)\(\k<dbArg>,\k<specArg>\)\),\{"keepLastGood":true\}\)\}`),
+      'Shared async SQLite signature-keyed cache helper'
+    );
+    const sharedBrace = source.indexOf('){', sharedMatch.index);
+    agySharedDbCache = {
+      name: cacheFn,
+      ...sharedMatch.groups,
+      body: extractBlockAt(source, sharedMatch.index, sharedBrace < 0 ? sharedMatch.index : sharedBrace + 1),
+    };
+    const syncFn = sharedMatch.groups.syncFn;
+    const syncMatch = only(
+      source,
+      regex(String.raw`function ${escape(syncFn)}\((?<nsArg>@ID),(?<pathArg>@ID),(?<fnArg>@ID),(?<optArg>@ID)=\{\}\)\{let (?<keyVar>@ID)=\k<nsArg>\+"\\0"\+\k<pathArg>,(?<sigVar>@ID)=${escape(sharedMatch.groups.sigFn)}\(\k<pathArg>\);if\(\k<sigVar>\["startsWith"\]\("-\|"\)\)return ${escape(sharedMatch.groups.mapVar)}\["delete"\]\(\k<keyVar>\),null;`),
+      'Shared synchronous SQLite signature-keyed cache helper'
+    );
+    const syncBrace = source.indexOf('){', syncMatch.index);
+    agySyncDbCache = {
+      name: syncFn,
+      ...syncMatch.groups,
+      body: extractBlockAt(source, syncMatch.index, syncBrace < 0 ? syncMatch.index : syncBrace + 1),
+    };
+    agyNativeDbCache = {
+      mode: 'shared-async',
+      ...dbCacheMatch.groups,
+      sigFn: sharedMatch.groups.sigFn,
+      mapVar: sharedMatch.groups.mapVar,
+      syncFn,
+      rowsFn: sharedMatch.groups.rowsFn,
+      body: extractBlockAt(source, dbCacheMatch.index),
+    };
   } else {
     fail(
       'antigravity-boost-structure-mismatch',
-      `Antigravity conversation summaries DB cache reader: expected one match, found ${inlineDbCacheMatches.length + sharedDbCacheMatches.length}`
+      `Antigravity conversation summaries DB cache reader: expected one match, found ${inlineDbCacheMatches.length + sharedDbCacheMatches.length + sharedAsyncDbCacheMatches.length}`
     );
   }
 
@@ -411,6 +461,7 @@ function detectAgyNativeStatusWatch(source, evidence) {
     agyTailStatus,
     agyNativeDbCache,
     ...(agySharedDbCache ? { agySharedDbCache } : {}),
+    ...(agySyncDbCache ? { agySyncDbCache } : {}),
     agyListNativeSessions,
   };
   for (const [family, item] of Object.entries(nativeChecked)) {
@@ -824,6 +875,31 @@ function buildTailStatusReplacement(s) {
 }
 
 function buildNativeDbCacheReplacement(c) {
+  if (c.mode === 'shared-async') {
+    return (
+      `function ${c.name}(${c.homeArg},${c.storeArg}="cli"){` +
+      `/* ${MARKER}:wal-db-cache */` +
+      `let _db=${c.dbPathFn}(${c.storeArg},${c.homeArg}),` +
+      `_key="antigravity-catalog\\0"+_db,_sig=${c.sigFn}(_db);` +
+      `if(_sig["startsWith"]("-|"))return ${c.mapVar}["delete"](_key),null;` +
+      `let _hit=${c.mapVar}["get"](_key),_now=Date["now"](),_hasWal=!_sig["endsWith"]("|-"),_expired=false;` +
+      `if(_hit&&_hit["signature"]===_sig){` +
+      `if(!(_hasWal||_hit["_mirasimHasRunning"])||_now-(_hit["_mirasimReadAt"]||0)<2e3)return _hit["value"];` +
+      `_expired=true;${c.mapVar}["delete"](_key)` +
+      `}` +
+      `let _spec=${c.specMap}[${c.storeArg}],` +
+      `_res=${c.syncFn}("antigravity-catalog",_db,_g=>_spec["build"](${c.rowsFn}(_g,_spec)),{"keepLastGood":true});` +
+      `if(!_res&&_expired&&_hit){${c.mapVar}["set"](_key,_hit);return _hit["value"]}` +
+      `let _cur=${c.mapVar}["get"](_key);` +
+      `if(_cur&&_res){` +
+      `let _live=false;` +
+      `for(let _r of _res["byId"]["values"]()){if(_r["status"]==="CASCADE_RUN_STATUS_RUNNING"||_r["notFullyIdle"]){_live=true;break}}` +
+      `_cur["_mirasimReadAt"]=_now,_cur["_mirasimHasRunning"]=_live` +
+      `}` +
+      `return _res` +
+      `}`
+    );
+  }
   if (c.mode === 'shared') {
     return (
       `function ${c.name}(${c.homeArg},${c.storeArg}="cli"){` +

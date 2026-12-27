@@ -6,7 +6,9 @@ const MARKER = 'mirasim-claude-controls:backend-v4';
 const NATIVE_AUTH_MARKER = 'mirasim-claude-controls:native-api-auth-v1';
 const ID = '[$A-Z_a-z][$\\w]*';
 const TRUSTED_FAST = {
-  runner: 'cce6d683a32493b37c1ae03e7f38395672c7e8c20a4dd295a33dcc8283511f48',
+  runner: ['cce6d683a32493b37c1ae03e7f38395672c7e8c20a4dd295a33dcc8283511f48',
+    // 0.0.931/0.0.933 passes model as optional 2nd arg to userAutoCompactWindow reader.
+    '357eaa87dd20362cc13b55ea9b96aa0198e5c0c8b9f1871f82d7c65ecb1846f8'],
   factory: 'e959c21b38ab71532605d68a63786a715e2fd48ab05942356e28352fbc4ca3d5',
   reader: 'd4a17e3eed24812bade5e4486bb84eca49ef82a7a27525d20ee84fe6ca230301',
   paths: 'ac3ed631afd98e8b708992606b5a85b3c72e754c1ee376053d6951ea29db1d7e',
@@ -229,7 +231,7 @@ function detectClaudeControlsBackend(source) {
   const ultracode = detectUltracodeBackend(source);
   const runnerHead = only(source, regex(String.raw`function (?<name>@ID)\((?<executable>@ID),(?<input>@ID)\)\{let (?<args>@ID)=\["-p","--verbose","--output-format","stream-json","--include-partial-messages","--input-format","stream-json"\]`), 'Normal Claude stream-json runner');
   const runner = { ...runnerHead.groups, body: extractFunction(source, runnerHead.groups.name) };
-  const factoryCall = only(runner.body, regex(String.raw`\.\.\.(?<factory>@ID)\(${escape(runner.input)}\["model"\],\{"userAutoCompactWindow":@ID\(${escape(runner.input)}\["workdir"\]\),"modelFallback":${escape(runner.input)}\["modelFallback"\]\?\?null,"fastMode":(?<reader>@ID)\(${escape(runner.input)}\["workdir"\]\)\}\)`), 'Native Fast configuration in runner');
+  const factoryCall = only(runner.body, regex(String.raw`\.\.\.(?<factory>@ID)\(${escape(runner.input)}\["model"\],\{"userAutoCompactWindow":@ID\(${escape(runner.input)}\["workdir"\](?:,${escape(runner.input)}\["model"\])?\),"modelFallback":${escape(runner.input)}\["modelFallback"\]\?\?null,"fastMode":(?<reader>@ID)\(${escape(runner.input)}\["workdir"\]\)\}\)`), 'Native Fast configuration in runner');
   const factory = { name: factoryCall.groups.factory, body: extractFunction(source, factoryCall.groups.factory) };
   const reader = { name: factoryCall.groups.reader, body: extractFunction(source, factoryCall.groups.reader) };
   const readerPaths = only(reader.body, regex(String.raw`for\(let @ID of (?<paths>@ID)\(@ID,@ID\)\)`), 'Native global and project settings paths');
@@ -242,12 +244,13 @@ function detectClaudeControlsBackend(source) {
   const evidence = [...ultracode.evidence, ...nativeApiAuth.evidence];
   for (const [family, item] of Object.entries({ runner, factory, reader, paths, normalizer, deepMerge })) {
     const fingerprint = structuralFingerprint(item.body);
+    const expected = Array.isArray(TRUSTED_FAST[family]) ? TRUSTED_FAST[family] : [TRUSTED_FAST[family]];
     evidence.push({ family: `fast-${family}`, function: item.name, fingerprint });
-    if (fingerprint !== TRUSTED_FAST[family]) {
+    if (!expected.includes(fingerprint)) {
       const responsibility = FAST_RESPONSIBILITIES[family];
       fail('claude-controls-unverified-structure', `${responsibility} (fast-${family}, ${item.name}) logic changed; manual adaptation is required`, {
         family, responsibility, fingerprint, function: item.name,
-        expectedFingerprints: [TRUSTED_FAST[family]], actualFingerprint: fingerprint,
+        expectedFingerprints: expected, actualFingerprint: fingerprint,
       });
     }
   }

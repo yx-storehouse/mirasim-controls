@@ -75,8 +75,8 @@ test('0.0.907 Antigravity onNotification and frontend modelsLoading fingerprints
   assert.equal(compat.structuralFingerprint(dedup907), '214f4092c8c5030df7f830e85a0e9b0af9ea9733ed88b7a8a985b27b57ac90ba');
 });
 
-test('0.0.907 (ABI 314) bundled-manager metadata, fuse check, and kit 4.8.15', t => {
-  assert.equal(KIT_VERSION, '4.8.15');
+test('0.0.907 (ABI 314) bundled-manager metadata, fuse check, and kit 4.8.16', t => {
+  assert.equal(KIT_VERSION, '4.8.16');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-907-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');

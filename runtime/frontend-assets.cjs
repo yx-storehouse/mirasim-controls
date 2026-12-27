@@ -71,6 +71,8 @@ const TRUSTED = {
     '49e0ea8528db944cfdb2c6523f98c0efe6a315bdb40dc3cb5663d83fd3a69c47',
     // 919 additionally preserves modelsRead and antigravityOrchestrator fields.
     '862d35c753b247b405c5192ee454d55b1ce901cd8e785d835bbf2053ca2d2dfe',
+    // 931/933 additionally preserves autoCompactPercent, autoCompactNative, and autoCompactOwn.
+    '01927213632b12fb01328142bf89e496d1ad66b9eae4d1a0fa30cac31c81b66e',
   ],
 };
 const MARKERS = ['mirasim-speed-picker:', 'mirasim-unified-controls:', 'mirasim-claude-controls:', 'mirasim-ultracode-toggle:', 'mirasim-claude-fast-toggle:', 'mirasim-powertools:'];

@@ -71,8 +71,8 @@ test('0.0.919 Claude sealed proxy holder scoping and Antigravity responses-bridg
   assert.ok(agyBoost.TRUSTED.agyByokGateway.includes('6cac20fe3ecc18ad6fbab4d8f7039f29051e4a7c1ec92cd1f98d6b53a55af0c1'));
 });
 
-test('0.0.919 (ABI 328) bundled-manager metadata, fuse check, and kit 4.8.15', t => {
-  assert.equal(KIT_VERSION, '4.8.15');
+test('0.0.919 (ABI 328) bundled-manager metadata, fuse check, and kit 4.8.16', t => {
+  assert.equal(KIT_VERSION, '4.8.16');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-919-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');

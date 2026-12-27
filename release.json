@@ -1,10 +1,10 @@
 {
   "schemaVersion": 1,
-  "version": "4.8.15",
+  "version": "4.8.16",
   "files": [
     {
       "path": "runtime/antigravity-boost-backend.cjs",
-      "sha256": "a927fccbd70c409e912e0480ff04912b32ebc22548c4e60d612b08aee6d359fc"
+      "sha256": "3eb45ebdf8c97f2be95e88a9dad703afd5088f1af421a8fa402da58093e18095"
     },
     {
       "path": "runtime/asar.cjs",
@@ -12,15 +12,15 @@
     },
     {
       "path": "runtime/bundled-manager.cjs",
-      "sha256": "4e6a5069f7ea569ba25f6584afcf854971bf4fc37988bb0a31d958dc62e680a6"
+      "sha256": "b0ddc943f305d30b45cc4b815e49e86e15ce0cffbc6b0f6a927c251ca7066aa2"
     },
     {
       "path": "runtime/cache-manager.cjs",
-      "sha256": "2bda67f80f34bc70afb685de3445138985edc5ac181cc096ecda55e80b78dfdf"
+      "sha256": "3f6d6d90effd54ace7e4ba864b3e3bd8b7dc87c3b06f6a1b5ea7a8db239e23d3"
     },
     {
       "path": "runtime/claude-controls-backend.cjs",
-      "sha256": "1de2cd1651f8529c1155de34157ae762e4caa53d435cf2f224ad25f10c01470e"
+      "sha256": "e21fa5a977a6140b67b5bd7a3b10e88294cc7d4a97cff5c343dbc116b7082603"
     },
     {
       "path": "runtime/claude-controls-frontend.cjs",
@@ -36,7 +36,7 @@
     },
     {
       "path": "runtime/compat.cjs",
-      "sha256": "6ce08b0ee57d90491ed033becaafbca37bc793dd7640d56207bd84c636e0c7ee"
+      "sha256": "9bfc25618f994dcd3df8ef83a22ff77192f71d962737fc4ad44a11596ed7224c"
     },
     {
       "path": "runtime/diagnostic-error.cjs",
@@ -44,7 +44,7 @@
     },
     {
       "path": "runtime/frontend-assets.cjs",
-      "sha256": "582cbd94d162da6580e6a248eff268edbf3c28996eb155865419837a29272e63"
+      "sha256": "e6afa8840b5b35154b97c3e11efa57fd070156c1aa527d714dc4570387443f16"
     },
     {
       "path": "runtime/main.cjs",
@@ -52,7 +52,7 @@
     },
     {
       "path": "runtime/manager.cjs",
-      "sha256": "1120a00295353fc6bee96792915a04ac002917a0c7d1f421aeec622f1cfa5d82"
+      "sha256": "d37460e6b71010c1f3fa23a4ac304fb16f8caa754e0455bbfe99db9221dce37b"
     },
     {
       "path": "runtime/powertools-backend.cjs",
@@ -76,7 +76,7 @@
     },
     {
       "path": "runtime/ultracode-backend.cjs",
-      "sha256": "76b4158e20d82544950a711c91bb355e8ca4e305d53c6e459523f51e9ed38eaf"
+      "sha256": "d906c0ee587a1fdea0e8ee17dfb1860e9d29b3b06bc825af418d966ab5a239dc"
     },
     {
       "path": "runtime/ultracode-frontend.cjs",

@@ -23,7 +23,9 @@ const TRUSTED = {
     '6357debb8058af528255bb95d609a05009dec2214c589509969b69c34a322093',
     // 0.0.919 adds Codex platformLargeWindow and Antigravity antigravityOrchestrator;
     // removing those two branches yields 6357debb... verbatim.
-    'aadddeeb72990ed7edd592b46109761eda472e50d0a860ecbbc18d5806dbfb2a'],
+    'aadddeeb72990ed7edd592b46109761eda472e50d0a860ecbbc18d5806dbfb2a',
+    // 0.0.931/0.0.933 adds Claude's autoCompactNative boolean knob alongside autoCompactPercent.
+    'b0112130c6c7409d7f6ece89f3fad596fa472f51faddb115448fb79066bbe6bd'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
@@ -34,7 +36,9 @@ const TRUSTED = {
     // 0.0.907 adds only Codex's persisted memories boolean spread.
     'ad8b0e47840dcac15d207351e5bf165a18c1be5faf90a379cba52ebc650bdd53',
     // 0.0.919 adds Codex platformLargeWindow and Antigravity antigravityOrchestrator.
-    '9158c96cc83d808ae9081322c49f421f93ac3607bd3644320ff61a8a5a0e9522'],
+    '9158c96cc83d808ae9081322c49f421f93ac3607bd3644320ff61a8a5a0e9522',
+    // 0.0.931/0.0.933 adds Claude's autoCompactNative and autoCompactOwn fields.
+    '4c1425ed8abe5ad684fc2fd8e395ef3979c92be22877a9d62027a764cdae6627'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -77,6 +81,8 @@ const TRUSTED = {
     // 0.0.919 accepts optional route hint param and exposes modelsRead,
     // Codex platformLargeWindow, and Antigravity antigravityOrchestrator.
     'a8da43fdc00ea810527e7651efec893974d1fcab0d78c1034fd429758f623db5',
+    // 0.0.931/0.0.933 adds Claude autoCompactNative/autoCompactOwn and default fallback.
+    '0f80c89503eef54532cbd92e0e880face0f08a61457c5c7af78f80e2c7eeafa5',
   ],
   plugin: [
     '4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227',

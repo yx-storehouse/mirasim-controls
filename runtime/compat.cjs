@@ -20,7 +20,11 @@ const TRUSTED = {
   codexBundle: ['e846f24d2c385dc81737ea694754c5c6c293b335e7bec51a8cde7d8e25d72718'],
   codexCatalog: ['5adcdbc52a43b667ddbcf202d7838026e560c2906acffe97e698d52f4882ab07'],
   codexPreference: ['46baf291b7c144f7e11d03e37b5e5920097c7ed81f19f4ceeb2e9814f730d452'],
-  codexTurnTier: ['a19c8c1382850792304695ccdfde5a757116752606d450671f07789ff2c1b488'],
+  codexTurnTier: [
+    'a19c8c1382850792304695ccdfde5a757116752606d450671f07789ff2c1b488',
+    // 0.0.931/0.0.933 adds explicit relay arg and "follow" sentinel forwarding to configured tier.
+    '25f928710b62cd1de1871867fba14c996b877dad86302e86099f96e9bd8a2fde',
+  ],
   codexCatalogHelper: ['2b14e3301aec7031cd664f9405337d5ce56cfa5d3f4f85d3881d7aaa71f4f889'],
 };
 
@@ -172,7 +176,7 @@ function detectBackend(source) {
   const preference = only(source, regex(String.raw`function ${escape(spec.preference)}\((?<configArg>@ID)=(?<config>@ID)\(\)\)\{let (?<value>@ID)=typeof \k<configArg>\["codexServiceTier"\]=="string"\?\k<configArg>\["codexServiceTier"\]\["trim"\]\(\):"";return \k<value>&&\k<value>\["toLowerCase"\]\(\)!=="default"\?\k<value>:null\}`), 'Codex persisted service tier');
   Object.assign(spec, preference.groups, { preferenceBody: preference[0] });
   only(source, regex(String.raw`function ${escape(spec.relayCheck)}\((?<arg>@ID)\)\{let (?<provider>@ID)=null;for\(let (?<item>@ID) of \k<arg>\)\{let (?<eq>@ID)=\k<item>\["indexOf"\]\("="\);\k<eq><0\|\|\k<item>\["slice"\]\(0,\k<eq>\)\["trim"\]\(\)!=="model_provider"\|\|\(\k<provider>=\k<item>\["slice"\]\(\k<eq>\+1\)\["trim"\]\(\)\["replace"\]\(\/\^\(\["'\]\)\(\.\*\)\\1\$\/,"\$2"\)\)\}return \k<provider>===@ID\}`), 'Codex relay provider check');
-  const turnHead = only(source, regex(String.raw`function (?<turnTier>@ID)\((?<turnArg>@ID),(?<turnModel>@ID),(?<turnOverrides>@ID)=\[\]\)\{let (?<trimmed>@ID)=\k<turnArg>\?\.\["trim"\]\(\);if\(!\k<trimmed>\)return\{"param":void 0,"speed":null\};if\(${escape(spec.relayCheck)}\(\k<turnOverrides>\)\)return\{"param":null,"speed":\k<trimmed>==="default"\?"none":"withheld"\};if\(`), 'Codex turn service tier');
+  const turnHead = only(source, regex(String.raw`function (?<turnTier>@ID)\((?<turnArg>@ID),(?<turnModel>@ID),(?<turnOverrides>@ID)=\[\](?:,(?<turnRelay>@ID)=false)?\)\{let (?<trimmed>@ID)=\k<turnArg>\?\.\["trim"\]\(\);if\(!\k<trimmed>\)return\{"param":void 0,"speed":null\};if\((?:\k<turnRelay>\|\|)?${escape(spec.relayCheck)}\(\k<turnOverrides>\)\)return\{"param":null,"speed":\k<trimmed>==="default"(?:\|\|\k<trimmed>===@ID)?\?"none":"withheld"\};if\(`), 'Codex turn service tier');
   const turnBody = extractFunction(source, turnHead.groups.turnTier);
   Object.assign(spec, turnHead.groups, { turnBody });
   const catalogHelper = only(source, regex(String.raw`function (?<catalogHelper>@ID)\(\)\{let\{all:@ID,byModel:@ID\}=${escape(spec.tiersBundle)}\(\);return\{"serviceTiers":@ID,"serviceTiersByModel":@ID\}\}`), 'Codex catalog helper');
