@@ -41,6 +41,8 @@ const TRUSTED = Object.freeze({
     'f066ab598492f430fbf535a42d5a2c220888b173820f42097d18bf2bc738c797',
     // 0.0.919 adds retryWatch progress tracking, spoke flag, and steers.roundFailed
     '52d82d9b8b61d25372922e5d1c9c71936b114e1e8ac2d41ded1c651927a4bced',
+    // 0.0.937 resets stepProse on user_message_chunk and adds tool_call_update handler
+    '40f517b0e2151f0d53a2c0a6ea96049df0c9c1f8d6a5671d50abbc53fb096094',
   ],
   agyActivityProbe: ['5a41384354537fc119d2258461d7f1d6ced98afafb575fbcecc8e7307c42f6fa'],
   agySubagentFold: ['3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591'],

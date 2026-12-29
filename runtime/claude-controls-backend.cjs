@@ -58,24 +58,32 @@ const TRUSTED_NATIVE_AUTH = {
     // 0.0.907 adds optional codexTools parameter passed to direct/bridgeToken.
     '14227c91cb19b2eb7503bb0397f727ff31c9d629a1c9a5894b1eeba23d54548e',
     // 0.0.919 adds optional holder access-scope parameter forwarded to direct/bridgeToken.
-    '8a24feac1937e884fdc34e666491b1dd0ec8b893c29fa891bcec16ece39d728c'],
+    '8a24feac1937e884fdc34e666491b1dd0ec8b893c29fa891bcec16ece39d728c',
+    // 0.0.937 adds optional hop parameter on direct() callback.
+    'ca32582fa306d0d7b585ba55c342c3341f137f071f0caea7077ab49135794027'],
   direct: ['8fd0652ed069280fa4fa44b7c9496a7832f9a812468835fb31625af9a052fbe2',
     // 0.0.907 forwards optional codexTools arg to register.
     '5a1300cb8ce60902c8925875eafdca3e70f70efab93594f4562a74f297aea59c',
     // 0.0.919 forwards optional holder arg to register.
-    '3f981c47e158232c1c3b24a9b36dd3ceab605042bdb8b74d554c9a457e8177dc'],
+    '3f981c47e158232c1c3b24a9b36dd3ceab605042bdb8b74d554c9a457e8177dc',
+    // 0.0.937 forwards optional hop arg to register.
+    'bbf24e85c4467d7e7b8d1fbcff1fbfec673d46166e007ede7cef805bf16a367a'],
   register: ['8e7bb7dafad7ba1ae3f63e8b7a287b843785fe26e35a9f4c7b49e7271e8f7315',
     // 0.0.907 stores optional codex tools metadata alongside upstream/apiKey.
     '540bb12d3940dbcad935f803722088f0b6485d4bfc7dfb524cc3b2f5c9a43731',
     // 0.0.919 stores optional holder access-scope metadata.
-    '006f103a3e098a6ef0ff784ddd50b50398ffc9f44f479af909cc28c06e6d137e'],
+    '006f103a3e098a6ef0ff784ddd50b50398ffc9f44f479af909cc28c06e6d137e',
+    // 0.0.937 stores optional hop metadata alongside holder.
+    '378a00994c158c3d9223d7038bafb2523dd21a637f9f4b16480b164b5fa77de0'],
   server: ['ff3fb5a04c5c9e77d10380e98e6ebdaa7a8df9853fdef1c7a6f23fb0ebcd9580'],
   proxy: ['6858e6fcf09c46b8e849cce027b27e1f7afd1d05bf0189c5eb6aee1118e7376e',
     // 0.0.907 delegates /k/:token/:rest forwarding to the extracted helper.
     '1f313074f915ab8b71e805179ac005f8693d0b10e704d56662aaeb037e7fc90c'],
   proxyForward: ['4890c76e9064854a7a3d6380ab31cdbc1f3964523125d4a8e19954dd668e1067',
     // 0.0.919 checks optional holder permission before forwarding.
-    '6f0bd24e55d555072524f8366a9a445ebe2db9f5336744ab695fb998fbe28df7'],
+    '6f0bd24e55d555072524f8366a9a445ebe2db9f5336744ab695fb998fbe28df7',
+    // 0.0.937 applies optional hop header rewrite when codex is absent.
+    '8a4b96c568514b3b92166a2a3cd3d0a1f10ffdecc5474dda8c1c8b90f62265bc'],
   headers: ['c08bb7dc6c6b995d3ab69b3842f6542f78ed05fd177fe7264d2d94f5e78d1800'],
   drop: ['40b4a3a3f614e0962ad769492b5a19811032a4d608d3be7e141c39611cd254b2'],
 };
@@ -136,8 +144,8 @@ function detectClaudeNativeApiAuth(source) {
   const native = only(byok.body, regex(String.raw`let (?<base>@ID)=(?<baseURL>@ID)\(${p}\),(?<env>@ID)=\{"ANTHROPIC_BASE_URL":await ${c}\["direct"\]\(\k<base>\),\.\.\.(?<credentials>@ID)\(${c}\["value"\],(?<auth>@ID)\(${p}\)\)`), 'Native Claude BYOK credentials');
   const item = name => ({ name, body: extractFunction(source, name) });
   const credentials = item(native.groups.credentials), auth = item(native.groups.auth);
-  const sealedHead = only(source, regex(String.raw`function (?<name>@ID)\((?<key>@ID)(?:,(?<tools>@ID)(?:,(?<holder>@ID))?)?\)\{return\{(?:"codexTools":\k<tools>&&\{"images":\k<tools>\["images"\],"magpie":\k<tools>\["magpie"\],"alphaSearch":\k<tools>\["alphaSearch"\]\},)?"value":(?<value>@ID),"plain":false,"direct":(?<url>@ID)=>(?<direct>@ID)\(\k<url>,\k<key>(?:,\k<tools>(?:,\k<holder>)?)?\),"bridgeToken":(?<bridgeURL>@ID)=>(?<bridge>@ID)\(\k<bridgeURL>,\k<key>(?:,\k<tools>(?:,\k<holder>)?)?\)\}\}`), 'Sealed BYOK credential factory');
-  const sealed = { ...sealedHead.groups, body: sealedHead[0] }, direct = item(sealed.direct);
+  const sealedHead = only(source, regex(String.raw`function (?<name>@ID)\((?<key>@ID)(?:,(?<tools>@ID)(?:,(?<holder>@ID))?)?\)\{return\{(?:"codexTools":\k<tools>&&\{"images":\k<tools>\["images"\],"magpie":\k<tools>\["magpie"\],"alphaSearch":\k<tools>\["alphaSearch"\]\},)?"value":(?<value>@ID),"plain":false,"direct":(?:\((?<url2>@ID),(?<hop>@ID)\)=>(?<direct2>@ID)\(\k<url2>,\k<key>,\k<tools>,\k<holder>,\k<hop>\)|(?<url>@ID)=>(?<direct>@ID)\(\k<url>,\k<key>(?:,\k<tools>(?:,\k<holder>)?)?\)),"bridgeToken":(?<bridgeURL>@ID)=>(?<bridge>@ID)\(\k<bridgeURL>,\k<key>(?:,\k<tools>(?:,\k<holder>)?)?\)\}\}`), 'Sealed BYOK credential factory');
+  const sealed = { ...sealedHead.groups, direct: sealedHead.groups.direct || sealedHead.groups.direct2, body: sealedHead[0] }, direct = item(sealed.direct);
   const directCalls = only(direct.body, regex(String.raw`await (?<server>@ID)\(\)\+(?<prefix>@ID)\(\)\+"/k/"\+(?<register>@ID)\(`), 'Sealed native proxy route');
   const register = item(directCalls.groups.register), server = item(directCalls.groups.server);
   const proxyCall = only(server.body, regex(String.raw`\["createServer"\]\(\((?<request>@ID),(?<response>@ID)\)=>\{(?<proxy>@ID)\(\k<request>,\k<response>\)`), 'Sealed native proxy handler');
