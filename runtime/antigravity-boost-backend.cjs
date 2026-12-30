@@ -43,10 +43,20 @@ const TRUSTED = Object.freeze({
     '52d82d9b8b61d25372922e5d1c9c71936b114e1e8ac2d41ded1c651927a4bced',
     // 0.0.937 resets stepProse on user_message_chunk and adds tool_call_update handler
     '40f517b0e2151f0d53a2c0a6ea96049df0c9c1f8d6a5671d50abbc53fb096094',
+    // 0.0.940 filters narration resets via helper predicate on tool_call
+    '2e4ccf57e43bbdf2055f199382bf4be5f61ed99eba80be25421b153840ccaed1',
   ],
   agyActivityProbe: ['5a41384354537fc119d2258461d7f1d6ced98afafb575fbcecc8e7307c42f6fa'],
-  agySubagentFold: ['3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591'],
-  agySubagentWatch: ['52e278dfe227391db8589b5cc9bfdd82b581f074f286b7ee711d08a088b7c02e'],
+  agySubagentFold: [
+    '3194139faf3743bab9f948a2df3000007def3305d980155fddc809df1ee7d591',
+    // 0.0.940 tracks refused/canceled generic tool errors on subagent fold
+    'ce182af1b9771b6b85778d50abd0cd610c0ec3f88c0526583fc2341ba27ae158',
+  ],
+  agySubagentWatch: [
+    '52e278dfe227391db8589b5cc9bfdd82b581f074f286b7ee711d08a088b7c02e',
+    // 0.0.940 settles refused subagent folds as "failed" instead of "done"
+    '72c8321cb6240d2d179e3f1f24bf439c90fc4c77190f8f4e33fcc89a00f0684f',
+  ],
   agySubagentHistory: ['fbb654344aa59e515c4436f22c78b7811bad0cdeefe995f3742c0495d94397f1'],
   hostSubagentReaders: [
     'd314fe546f9f5f4b44280757c8360fed3c0c67104df5f479c5bb4d7d789141ec',
@@ -617,7 +627,10 @@ function detectAntigravityBoostBackend(source) {
 
   // Extract helper bindings used inside Oee
   const oeeInternals = {
-    tsFn: only(agySubagentFold.body, regex(String.raw`\["step"\]\((?<sArg>@ID)\)\{let @ID=(?<tsFn>@ID)\(\k<sArg>\);`), 'Oee timestamp helper').groups.tsFn,
+    refusedRe: agySubagentFold.body.includes('["refused"]=false;')
+      ? only(agySubagentFold.body, regex(String.raw`this\["refused"\]=@ID\["type"\]==="GENERIC"&&\(@ID\["status"\]==="CANCELED"\|\|@ID\["status"\]==="ERROR"&&(?<refusedRe>@ID)\["test"\]\(@ID\["error"\]\?\?@ID\["content"\]\?\?""\)\);`), 'Oee refused regex').groups.refusedRe
+      : null,
+    tsFn: only(agySubagentFold.body, regex(String.raw`\["step"\]\((?<sArg>@ID)\)\{(?:this\["refused"\]=@ID\["type"\]==="GENERIC"&&\(@ID\["status"\]==="CANCELED"\|\|@ID\["status"\]==="ERROR"&&@ID\["test"\]\(@ID\["error"\]\?\?@ID\["content"\]\?\?""\)\);)?let @ID=(?<tsFn>@ID)\(\k<sArg>\);`), 'Oee timestamp helper').groups.tsFn,
     unwrapFn: only(agySubagentFold.body, regex(String.raw`=(?<unwrapFn>@ID)\(@ID\["content"\]\?\?"",this\["child"\],@ID\["step_index"\],this\["readStep"\]\)\["trim"\]\(\)`), 'Oee step unwrap helper').groups.unwrapFn,
     capCall: only(agySubagentFold.body, regex(String.raw`"input":(?<capFn>@ID)\(@ID\["input"\],(?<toolCap>@ID)\)`), 'Oee tool cap helper').groups,
     textCap: only(agySubagentFold.body, regex(String.raw`\["text"\]=@ID\(@ID,(?<textCap>@ID)\)`), 'Oee text cap constant').groups.textCap,
@@ -1446,7 +1459,7 @@ function buildOeeReplacement(m) {
     `constructor(${o.subArg},${o.childArg},${o.parentArg},${o.fileArg},${o.readArg},${o.rowArg},${o.tellsArg}=(_c,_p)=>_c["name"]==="send_message"&&_c["args"]["Recipient"]===_p?${o.trimFn}(_c["args"]["Message"]):null,_tree=null){` +
     `this["sub"]=${o.subArg},this["child"]=${o.childArg},this["parent"]=${o.parentArg},this["readStep"]=${o.readArg},this["row"]=${o.rowArg},this["tells"]=${o.tellsArg},this["log"]=new ${o.gw}(${o.fileArg}),this["_tree"]=_tree` +
     `}` +
-    `["log"];["calls"]=new Map;["sent"]=0;["told"]=null;["words"]=null;["spent"]={"input":0,"output":0,"cached":0};["outputSum"]=0;["contextPeak"]=0;["firstAt"]=null;["lastAt"]=null;` +
+    `["log"];["calls"]=new Map;["sent"]=0;["told"]=null;["words"]=null;${oi.refusedRe ? '["refused"]=false;' : ''}["spent"]={"input":0,"output":0,"cached":0};["outputSum"]=0;["contextPeak"]=0;["firstAt"]=null;["lastAt"]=null;` +
     `["_pendingInvokes"]=new Map;["_children"]=[];["_childByConv"]=new Map;["_childSettledAt"]=0;["_childSettledStep"]=-1;["_ownText"]=null;["_ownTextIsLatest"]=false;` +
     `["_pickFile"](_cid,_full){` +
     `let _dir=${pathMod}["default"]["join"](${yw}(_cid,this["_tree"]["home"]),"logs"),_f=${pathMod}["default"]["join"](_dir,"transcript_full.jsonl"),_c=${pathMod}["default"]["join"](_dir,"transcript.jsonl");` +
@@ -1459,7 +1472,7 @@ function buildOeeReplacement(m) {
     `if(_f["ended"]()){` +
     `_entry["endedAt"]??=Date["now"]();` +
     `if(_entry["sub"]["status"]!=="running"||_entry["heard"]<_f["sent"]&&Date["now"]()-_entry["endedAt"]<${bi.settleGrace})return false;` +
-    `_f["settle"]("done",_entry["report"]);` +
+    `_f["settle"](${oi.refusedRe ? '_f["refused"]?"failed":"done"' : '"done"'},_entry["report"]);` +
     `this["_childSettledAt"]=Date["now"]();` +
     `this["_childSettledStep"]=this["log"]["lastIndex"]()??-1;` +
     `return true` +
@@ -1511,6 +1524,7 @@ function buildOeeReplacement(m) {
     `return _changed` +
     `}` +
     `["ended"](){` +
+    (oi.refusedRe ? `if(this["refused"])return true;` : '') +
     `if(!this["log"]["answered"]())return false;` +
     `if(this["log"]["waiting"]())return false;` +
     `if(this["_pendingInvokes"]["size"]>0)return false;` +
@@ -1528,6 +1542,7 @@ function buildOeeReplacement(m) {
     `}` +
     `["stamp"](){let _s=this["sub"];this["firstAt"]!=null&&this["lastAt"]!=null&&(_s["durationMs"]=this["lastAt"]-this["firstAt"]),(this["outputSum"]||this["contextPeak"])&&(_s["totalTokens"]=this["outputSum"]+this["contextPeak"])}` +
     `["step"](_st){` +
+    (oi.refusedRe ? `this["refused"]=_st["type"]==="GENERIC"&&(_st["status"]==="CANCELED"||_st["status"]==="ERROR"&&${oi.refusedRe}["test"](_st["error"]??_st["content"]??""));` : '') +
     `let _ts=${oi.tsFn}(_st);_ts!=null&&(this["firstAt"]??=_ts,this["lastAt"]=_ts);` +
     `let _sub=this["sub"];` +
     `if(_st["type"]==="PLANNER_RESPONSE"){` +
@@ -1654,7 +1669,7 @@ function buildBmtReplacement(m) {
     `for(let _m of ${bi.parseMsgsFn}(${oi.unwrapFn}(_content,this["opts"]["parent"],_st["step_index"],this["opts"]["readStep"]))){let _s=this["subs"]["find"](_x=>_x["fold"]?.["child"]===_m["from"]);_s&&(_s["heard"]++,_m["text"]&&(_s["report"]=_m["text"]),_dirty["add"](_s))}` +
     `}` +
     `}` +
-    `["settle"](_entry){let _f=_entry["fold"];return _entry["closed"]||!_f?false:_f["ended"]()?(_entry["endedAt"]??=Date["now"](),_entry["sub"]["status"]!=="running"||_entry["heard"]<_f["sent"]&&Date["now"]()-_entry["endedAt"]<${bi.settleGrace}?false:(_f["settle"]("done",_entry["report"]),true)):(_entry["endedAt"]=null,_entry["sub"]["status"]==="running"?false:(_entry["sub"]["status"]="running",delete _entry["sub"]["report"],true))}` +
+    `["settle"](_entry){let _f=_entry["fold"];return _entry["closed"]||!_f?false:_f["ended"]()?(_entry["endedAt"]??=Date["now"](),_entry["sub"]["status"]!=="running"||_entry["heard"]<_f["sent"]&&Date["now"]()-_entry["endedAt"]<${bi.settleGrace}?false:(_f["settle"](${oi.refusedRe ? '_f["refused"]?"failed":"done"' : '"done"'},_entry["report"]),true)):(_entry["endedAt"]=null,_entry["sub"]["status"]==="running"?false:(_entry["sub"]["status"]="running",delete _entry["sub"]["report"],true))}` +
     `["emitSub"](_entry){this["opts"]["emit"]({"type":"subagent","subagent":{..._entry["sub"],"tools":[..._entry["sub"]["tools"]]}})}` +
     `}`
   );

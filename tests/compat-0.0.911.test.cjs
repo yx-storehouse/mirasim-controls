@@ -70,8 +70,8 @@ test('0.0.911 ultracode catalog and frontend deduplicatedCatalog match exact mod
   );
 });
 
-test('0.0.911 (ABI 317) bundled-manager metadata, fuse check, and kit 4.8.17', t => {
-  assert.equal(KIT_VERSION, '4.8.17');
+test('0.0.911 (ABI 317) bundled-manager metadata, fuse check, and kit 4.8.18', t => {
+  assert.equal(KIT_VERSION, '4.8.18');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-911-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');

@@ -65,8 +65,8 @@ test('0.0.937 Antigravity onNotification fingerprint is trusted', () => {
   assert.ok(agyBoost.TRUSTED.agyNotification.includes('40f517b0e2151f0d53a2c0a6ea96049df0c9c1f8d6a5671d50abbc53fb096094'));
 });
 
-test('0.0.937 (ABI 363) bundled-manager metadata, fuse check, and kit 4.8.17', t => {
-  assert.equal(KIT_VERSION, '4.8.17');
+test('0.0.937 (ABI 363) bundled-manager metadata, fuse check, and kit 4.8.18', t => {
+  assert.equal(KIT_VERSION, '4.8.18');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mira-0.0.937-bundled-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const resDir = path.join(tmp, 'AppData', 'Local', 'Programs', '@mirasimdesktop', 'resources');

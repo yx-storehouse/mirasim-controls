@@ -25,7 +25,9 @@ const TRUSTED = {
     // removing those two branches yields 6357debb... verbatim.
     'aadddeeb72990ed7edd592b46109761eda472e50d0a860ecbbc18d5806dbfb2a',
     // 0.0.931/0.0.933 adds Claude's autoCompactNative boolean knob alongside autoCompactPercent.
-    'b0112130c6c7409d7f6ece89f3fad596fa472f51faddb115448fb79066bbe6bd'],
+    'b0112130c6c7409d7f6ece89f3fad596fa472f51faddb115448fb79066bbe6bd',
+    // 0.0.940 removes Codex platformLargeWindow; removing it from 0.0.937 yields this hash verbatim.
+    '800a3d2bffcdb8b65dff1836632f96a525084ec709ffd50dc9316b7cab7f2b23'],
   defaults: ['b2e434e59e439fd87e9d8c20e71473ce1736892e71d5d4f021e8ea8e0f623ed8',
     // 0.0.881+ reads Grok's persisted contextWindow alongside Codex's.
     // Removing only the grok branch yields b2e434e5... verbatim.
@@ -38,7 +40,9 @@ const TRUSTED = {
     // 0.0.919 adds Codex platformLargeWindow and Antigravity antigravityOrchestrator.
     '9158c96cc83d808ae9081322c49f421f93ac3607bd3644320ff61a8a5a0e9522',
     // 0.0.931/0.0.933 adds Claude's autoCompactNative and autoCompactOwn fields.
-    '4c1425ed8abe5ad684fc2fd8e395ef3979c92be22877a9d62027a764cdae6627'],
+    '4c1425ed8abe5ad684fc2fd8e395ef3979c92be22877a9d62027a764cdae6627',
+    // 0.0.940 removes Codex platformLargeWindow; removing it from 0.0.937 yields this hash verbatim.
+    '6eda89221a1d383903be4b4ad51e41381d7f230a8b27b4e6b5c722989897b4b5'],
   catalog: [
     '8a3fa6e0a68f47123303ddcec42528470c3ae77b2e7a3011e585b404f7a377b0',
     // 0.0.774 adds only Kimi default-model normalization. Removing that
@@ -83,6 +87,8 @@ const TRUSTED = {
     'a8da43fdc00ea810527e7651efec893974d1fcab0d78c1034fd429758f623db5',
     // 0.0.931/0.0.933 adds Claude autoCompactNative/autoCompactOwn and default fallback.
     '0f80c89503eef54532cbd92e0e880face0f08a61457c5c7af78f80e2c7eeafa5',
+    // 0.0.940 removes Codex platformLargeWindow; removing it from 0.0.937 yields this hash verbatim.
+    '0694f5f55f4d24cb0f18d0b4c8444ac2eeaf0718763b3d4f820b6de968b7eb76',
   ],
   plugin: [
     '4e821bcbc2acaaba4188a75210005ccebd700bf4d8586f9c121e1e11211bf227',

@@ -77,8 +77,8 @@ test('0.0.931/0.0.933 Antigravity async-refresh SQLite cache wrapper and sync he
   assert.equal(compat.structuralFingerprint(runner933), '357eaa87dd20362cc13b55ea9b96aa0198e5c0c8b9f1871f82d7c65ecb1846f8');
 });
 
-test('0.0.931 and 0.0.933 (ABI 351) bundled-manager metadata, fuse check, and kit 4.8.17', t => {
-  assert.equal(KIT_VERSION, '4.8.17');
+test('0.0.931 and 0.0.933 (ABI 351) bundled-manager metadata, fuse check, and kit 4.8.18', t => {
+  assert.equal(KIT_VERSION, '4.8.18');
   for (const version of ['0.0.931', '0.0.933']) {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), `mira-${version}-bundled-`));
     t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
